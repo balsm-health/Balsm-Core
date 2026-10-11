@@ -24,8 +24,8 @@ for decisions and standards.
 | `brand/` · `assets/` · `store assets/` | Identity, artwork, store listings. |
 | `personas/` · `validations/` | User research inputs. |
 
-`index.md` + `package.json` power the docs site build; `_bmad*` and `graphify-out/`
-are generated working artifacts, not sources.
+`index.md` + `package.json` power the docs site build; `graphify-out/` is a
+generated working artifact, not a source.
 
 ## Start here
 
