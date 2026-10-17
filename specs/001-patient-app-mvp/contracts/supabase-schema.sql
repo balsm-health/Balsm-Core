@@ -1,3 +1,17 @@
+-- ============================================================================
+-- HISTORICAL / REFERENCE ONLY — DO NOT APPLY (re-confirmed 2026-10-17)
+-- There is no Supabase in Balsm. The cloud schema is owned per module by the
+-- EF Core configurations + migrations in Balsm-API-DotNet:
+--   Balsm-API-DotNet/src/Modules/<Module>/Balsm.<Module>.Infrastructure/Configuration/   (entity → table mapping)
+--   Balsm-API-DotNet/src/Modules/<Module>/Balsm.<Module>.Infrastructure/Migrations/       (PostgreSQL / Npgsql)
+--   Balsm-API-DotNet/src/Modules/<Module>/Balsm.<Module>.Infrastructure.Migrations.Sqlite/ (Standalone)
+-- for Auth, Account, Sessions, EmergencyQr, Deletion, Disclosure, Geofence.
+-- The as-built table list is maintained in specs/001-patient-app-mvp/data-model.md §1.
+-- Also missing here (added after the pivot): `otp_challenge` (2026-07-18),
+-- `user_identities.password_hash` (2026-07-19), `qr_scan_record` (2026-09-15);
+-- `emergency_qr_token.preferred_language` was dropped (2026-09-15).
+-- ============================================================================
+--
 -- Patient App MVP (P001) — Postgres schema (non-PHI only)
 --
 -- ⚠️ SUPERSEDED (2026-06-17 .NET pivot; annotated 2026-07-17): the schema

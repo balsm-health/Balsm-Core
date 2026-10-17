@@ -2,6 +2,25 @@
 
 **Branch**: `001-patient-app-mvp` | **Date**: 2026-06-17 | **Spec**: [spec.md](./spec.md)
 **Input**: Feature specification from `/specs/001-patient-app-mvp/spec.md`
+**Status**: Implemented, with open gaps. Shipped as app 0.1.0 (balsm_app `feature/mvp` == `main`; Balsm-API-DotNet `feature/phase-01/mvp`). Store submission is pending: App Store 1.0 (build 7) was rejected on 2026-10-14 under guidelines 2.3.7 and 2.2. Audited 2026-10-17; open bugs and unfinished items are in [gaps.md](./gaps.md).
+
+> **As-built deltas to this plan (2026-10-17)**
+> - **Backend location**: the backend lives in the sibling repo **`Balsm-API-DotNet/`**, not `Balsm-Core/src/`. It uses the 4-project DDD split per module (`Balsm.{Module}.{Api,Application,Domain,Infrastructure}`) with one `DbContext` per module. Modules: Auth, Account, Sessions, Deletion, Disclosure, EmergencyQr, Geofence, plus CareTeam (spec 003) and CareDirectory. Migrations come in a SQLite set and an Npgsql set and run on boot.
+> - **Toolchain**: .NET SDK 10.0.101 (`global.json`); Flutter 3.47.4 / Dart 3.13 via fvm (`.fvmrc`, since 2026-09-14).
+> - **Flutter layout**: 16 packages.
+>   - `packages/{core,balsm_api,balsm_boundary_lint}`.
+>   - 12 modules under `modules/`: account, auth, deletion, disclosure, emergency_card, geofence_block, medications, prescriptions, profile, records, self_report, sessions.
+>   - The `app/` shell, which absorbed `home` (2026-07-11).
+>   - The client reaches the API only through `packages/balsm_api` (abstract `XxxApi` + dio implementations; 2026-07-02). There is no `BalsmApiClient` in core.
+>   - Navigation is the app shell's own route state (`app/lib/balsm_app/routes.dart`), not one app-wide `go_router`.
+> - **Auth**: password + one email-code entry (OTP purposes `continue`/`reset`/`delete`) + OIDC (switched off on the client). Custom HS256 JWT. Spec FR-001 has the details.
+> - **Flavors**: brand × environment (`app/lib/brands/balsm/main_balsm.dart`, `env/<brand>/<env>.json` + `env/shared.json`, `HOST_SUFFIX`). This replaces `main_<flavor>.dart`. A Dev Config overlay opens by shake in every flavor.
+> - **Storage**: on-device schema is raw SQL in `packages/core/lib/src/db/app_database.dart` with TEXT UUIDs. The DB key is a random 32-byte key in secure storage, and SQLCipher comes from the sqlite3 build hook (2026-09-30 / 2026-10-01). The web build uses SQLite3MC WASM over IndexedDB.
+> - **Web**: the full signed-in app at `app.balsm.health` (Cloudflare Worker, 2026-10-10), not only public routes.
+> - **Telemetry and flags**: Sentry (SaaS) + PostHog EU behind `AnalyticsLogger` (scrubbed, deny-by-default allowlist); feature flags via PostHog.
+> - **Release tooling**: update check / forced update (`balsm_app/docs/app-update.md`).
+> - **Descoped**: OS medication reminders (2026-09-10).
+> - **Localization**: Arabic + English only (2026-10-11).
 
 > **Architecture pivot 2026-06-17**: Cloud backend is **.NET 10.0 ASP.NET Core** (not Supabase Edge Functions + Supabase Auth). Database remains PostgreSQL via EF Core 10. Flutter client calls the .NET API directly via `dio`. `supabase_flutter` SDK removed. Rationale: aligns with Constitution §Technology Stack, eliminates Supabase vendor lock-in, enables local-offline mode per Principle V. Research decisions updated in `research.md §26–§33`.
 
@@ -53,7 +72,7 @@ context touched.
 
 ## Technical Context
 
-**Language/Version**: Dart 3.11 (3.11.5) / Flutter 3.41.9 stable (client) · C# / .NET 10.0 SDK 10.0.300 `net10.0` (backend) — latest installed SDKs as of 2026-06-17
+**Language/Version**: Dart 3.11 (3.11.5) / Flutter 3.41.9 stable (client) · C# / .NET 10.0 SDK 10.0.300 `net10.0` (backend) — latest installed SDKs as of 2026-06-17 *(as-built 2026-10-17: Flutter 3.47.4 / Dart 3.13; .NET SDK 10.0.101)*
 **Primary Dependencies**:
 - Backend: ASP.NET Core 10, EF Core 10.0.8 + Npgsql.EntityFrameworkCore.PostgreSQL 10.0.x, MediatR 14.1, FluentValidation 12.1, Serilog 10.0, Microsoft.AspNetCore.Authentication.JwtBearer, Microsoft.AspNetCore.RateLimiting, Resend .NET SDK (or direct HttpClient), BouncyCastle.Cryptography (AES-256-GCM DOB encryption), Google/Apple OIDC token validation
 - Client: Flutter 3.41.9, melos ^7, drift 2.29, sqlcipher_flutter_libs, flutter_secure_storage ^9.x, dio ^5.x, flutter_local_notifications ^17.x, permission_handler ^11.x, cloud_kit (iOS backup), googleapis_auth (Android backup), sentry_flutter ^9.0, go_router ^14.x, riverpod ^2.x
@@ -245,7 +264,7 @@ supabase/
     └── migrations/        # SQL migration files applied to PostgreSQL (EF migrations primary)
 ```
 
-**Structure Decision**: Option 3 (Mobile + API). .NET backend in `Balsm-Core/src/` + `Balsm-Core/tests/`. Flutter monorepo at `balsm_app/`. `supabase_flutter` SDK replaced by `core` package `BalsmApiClient` (dio). Supabase Auth replaced by `Balsm.Infrastructure.Auth` (custom JWT + OTP + OIDC validation). RLS replaced by ASP.NET Core policy-based authorization. `supabase/migrations/` directory retained as the SQL source-of-truth for schema migrations run against the managed PostgreSQL instance.
+**Structure Decision** *(as-built: backend in `Balsm-API-DotNet/`, Flutter modules under `balsm_app/modules/`, no `supabase/` directory — see As-built deltas at top)*: Option 3 (Mobile + API). .NET backend in `Balsm-Core/src/` + `Balsm-Core/tests/`. Flutter monorepo at `balsm_app/`. `supabase_flutter` SDK replaced by `core` package `BalsmApiClient` (dio). Supabase Auth replaced by `Balsm.Infrastructure.Auth` (custom JWT + OTP + OIDC validation). RLS replaced by ASP.NET Core policy-based authorization. `supabase/migrations/` directory retained as the SQL source-of-truth for schema migrations run against the managed PostgreSQL instance.
 
 ---
 

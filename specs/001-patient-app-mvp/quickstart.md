@@ -1,163 +1,150 @@
 # Quickstart — Patient App MVP (P001)
 
-**Routing conventions**: All API routes consumed by this app follow [`architecture/routing-best-practices.md`](../../architecture/routing-best-practices.md). The `go_router` navigation in the Flutter app uses named routes matching the resource-oriented naming conventions. Web routes on `localhost:3000` follow the website routing patterns in [`architecture/website-routing-strategy.md`](../../architecture/website-routing-strategy.md).
+> **Updated 2026-10-17** — setup steps rewritten to match what is implemented (`balsm_app` `feature/mvp`, `Balsm-API-DotNet` `feature/phase-01/mvp`). Supabase / Next.js / Deno steps removed (superseded 2026-06-17). Verification steps below that still assume Supabase are flagged ⚠. Decisions behind the changes: `research.md` → "As-built addendum (2026-10-17)".
 
-**API subdomains**: The mobile app connects to `api.balsm.health` (`https://api.balsm.health/v1/{context}/{resource}`) in production for cloud-hosted services (auth, emergency-token resolution, account management). During local development the Flutter app targets the local Supabase stack at `localhost:54321`. For local-server-hosted endpoints (admin, workspace, entity management), the target is `local.balsm.health` in deployment or `localhost:5051` in development. See [`architecture/subdomain-route-mapping.md`](../../architecture/subdomain-route-mapping.md).
+**Routing conventions**: All API routes consumed by this app follow [`architecture/routing-best-practices.md`](../../architecture/routing-best-practices.md). The `go_router` navigation in the Flutter app uses named routes matching the resource-oriented naming conventions. Web routes (served by the Flutter web build — `app.balsm.health`, or a local `fvm flutter run -d chrome`) follow the website routing patterns in [`architecture/website-routing-strategy.md`](../../architecture/website-routing-strategy.md).
+
+**API subdomains**: The mobile app connects to `api.balsm.health` in production (`api-stg.balsm.health` on staging) for cloud-hosted services (auth, emergency-token resolution, account management). There is **no Supabase** anywhere in the stack (removed 2026-06-17, see `research.md` §26–§33 and the As-built addendum). During local development the Flutter app targets a locally running Balsm-API-DotNet at `http://localhost:5050` (debug builds on a real device find it on the LAN automatically — see step 3). See [`architecture/subdomain-route-mapping.md`](../../architecture/subdomain-route-mapping.md).
 
 Get from cloned repo → "PSO-reviewable demo of the consumer exit-gate scenarios" in a few hours of dev time.
 
 ## What this gets you
 
-A running Flutter app on iOS Simulator + Android Emulator, talking to a local Supabase project and a local Next.js public-pages site. End-to-end test of all four exit-gate scenarios:
+A running Flutter app on iOS Simulator + Android Emulator (and in a browser), talking to a locally running .NET API. The public pages (emergency QR, account deletion) are served by the Flutter web build itself — there is no separate Next.js site. End-to-end test of all four exit-gate scenarios:
 
-1. Signup with email OTP / Google / Apple in any of EG / SA / AE / a default-class country.
+1. Sign-in / sign-up through the single email entry (email + password, then an emailed code when needed) in any of EG / SA / AE / a default-class country. Google / Apple sign-in exist but ship **disabled** behind a flag (see step 3).
 2. Emergency-card lock-surface widget + scannable QR resolving to the public web page in the patient's language.
 3. Medication reminder fires offline with adherence event written append-only.
-4. Self-service deletion via in-app + via `localhost:3000/account/delete`.
+4. Self-service deletion via in-app + via the public web route `/delete-account`.
 
 ## Prereqs
 
 | Tool | Version | Why |
 |---|---|---|
-| Flutter | **3.41 stable** | App (per 2026-06-15 SDK-bump directive) |
-| Dart | 3.10 | Bundled with Flutter 3.41 |
-| Xcode | 17+ | iOS 16+ build + Simulator + WidgetKit |
+| FVM | 4.x | Pins Flutter per project (`balsm_app/.fvmrc`) |
+| Flutter | **3.47.4** (pinned in `.fvmrc`, bumped from 3.41.9 on 2026-09-14) | App |
+| Dart | 3.13.x | Bundled with Flutter 3.47.4 |
+| .NET SDK | **10.0.101** (`Balsm-API-DotNet/global.json`, `rollForward: latestFeature`) | Local API |
+| Xcode | 17+ | iOS build + Simulator + WidgetKit. iOS plugins resolve via Swift Package Manager (CocoaPods only for what SwiftPM doesn't cover) |
 | Android Studio | 2026.1+ (Android SDK 36, AGP 9.x) | Android build + emulator + lock-screen tile |
-| Node | 22 LTS | Next.js 16 public pages |
-| Deno | 2.5+ | Supabase Edge Function local runtime |
-| Supabase CLI | 2.5+ | Local Supabase stack (Postgres 17 + Auth v2.6) |
-| FVM | 4.x | Pin Flutter version per project |
-| pnpm | 10.x | `balsm-web` package manager (lockfile committed) |
+| Docker | optional | Only to run PostgreSQL locally; the API defaults to SQLite |
+| Node + wrangler | optional | Only to deploy the web build to Cloudflare (step 5) |
+
+~~Node 22 / pnpm (Next.js `balsm-web`), Deno, Supabase CLI~~ — **no longer needed** (Next.js site dropped 2026-06-16; Supabase dropped 2026-06-17).
 
 ## Repo layout (three repos, this dir hosts only specs)
 
 ```
 balsm_app/        # Flutter melos monorepo — this quickstart's primary
-  ├── melos.yaml          # workspace + scripts
+  ├── melos.yaml          # workspace + scripts (sdkPath: .fvm/flutter_sdk)
+  ├── .fvmrc              # Flutter version pin
+  ├── bin/balsm           # CLI wrapper → tool/build.dart (single source of flavor/target/define wiring)
   ├── packages/
-  │   ├── core/                  # shared core layer (subdirs: domain / event_bus / db / network / localization / crash / secure_storage / notifications / kit / test_kit)
-  │   ├── balsm_boundary_lint/   # custom_lint rules (no-module-to-module-imports + 5 more)
-  │   ├── auth/
-  │   ├── disclosure/
-  │   ├── home/
-  │   ├── profile/
-  │   ├── emergency_card/
-  │   ├── medications/
-  │   ├── sessions/
-  │   ├── account/
-  │   ├── deletion/
-  │   └── geofence_block/
-  └── app/                # thin runnable shell (Flutter app entry)
-balsm-web/                # Next.js public pages
-supabase/                 # Supabase migrations + Edge Functions
-Balsm-Core/               # YOU ARE HERE — specs / plan / contracts only
+  │   ├── core/                  # shared kernel: domain VOs, event bus, AppDatabase (SQLCipher), ports, i69n localization, design kit, telemetry, backup
+  │   ├── balsm_api/             # typed Dio client for Balsm-API-DotNet (the only way modules reach the API)
+  │   └── balsm_boundary_lint/   # custom_lint rules (no module-to-module imports, …)
+  ├── modules/            # 12 bounded contexts, each domain/ application/ infrastructure/ presentation/ i18n/
+  │   ├── account/  auth/  deletion/  disclosure/  emergency_card/  geofence_block/
+  │   └── medications/  prescriptions/  profile/  records/  self_report/  sessions/
+  ├── app/                # composition root: bootstrap, DI, router, flavors, live UI (app/lib/balsm_app/)
+  │   ├── lib/brands/balsm/main_balsm.dart   # entrypoint for brand `balsm`
+  │   └── env/            # build-time defines (see step 3)
+  └── deploy/web/         # Cloudflare Worker config + deploy script for the web build
+Balsm-API-DotNet/ # .NET 10 modular monolith (src/Balsm.API host + src/Modules/<Name>)
+Balsm-Core/       # YOU ARE HERE — specs / plan / contracts only
 ```
+
+~~`balsm-web/` (Next.js) and `supabase/` (migrations + Edge Functions)~~ — do not exist; their responsibilities moved to the Flutter web build and Balsm-API-DotNet respectively.
 
 ## Setup steps (first-time only)
 
-### 1. Start the local Supabase stack
+> **Removed (superseded 2026-06-17):** the former steps "Start the local Supabase stack", "Apply schema + RLS (`supabase db reset`)", "Configure Supabase Auth providers in Studio", "Deploy Edge Functions", "Generate emergency-token signing keys with Deno" and "Bring up the public web (`pnpm dev`)". None of them apply any more. Schema comes from EF Core migrations that the API applies on startup; auth providers are API configuration; public pages are routes of the Flutter web build.
+
+### 1. Run the API locally (Balsm-API-DotNet)
 
 ```bash
-cd ../supabase
-supabase start
-# → notes the JWT secret + service-role key + project URL printed on stdout
+cd ../Balsm-API-DotNet
+dotnet restore Balsm.API.slnx
+dotnet run --project src/Balsm.API      # Development launch profile → http://0.0.0.0:5050
+curl http://localhost:5050/api/v1/health
 ```
 
-This brings up Postgres + Auth + Storage + Edge Runtime in Docker locally.
+- **Database provider**: SQLite by default (`Database:Provider=Sqlite`, plus `CloudDatabase:Provider`) — zero setup. PostgreSQL is wired: set `Database:Provider` / `Database:ConnectionString` (and the `CloudDatabase:*` pair) to point at one. Deployed environments run PostgreSQL 16 from `docker-compose.yml`.
+- **Migrations run automatically**: `MigrationRunner` (`src/Balsm.Infrastructure/Lifecycle/`) applies every module DbContext's EF Core migrations at startup and holds the readiness gate until they finish; an unreachable database aborts startup with a "database unreachable" error. Adding a migration: `dotnet ef migrations add <Name> --project src/Modules/<M>/Balsm.<M>.Infrastructure --startup-project src/Balsm.API --context <M>DbContext` (always implement `Down()`).
+- **Config layering**: `appsettings.json` → `appsettings.<Environment>.json` → optional, git-ignored `appsettings.Local.json` (per-machine overrides) → environment variables (`Section__Key`). Never commit secrets.
+- **Config keys (names only)**: `Database:Provider`, `Database:ConnectionString`, `CloudDatabase:Provider`, `CloudDatabase:ConnectionString`, `Jwt:Secret`, `Jwt:Issuer`, `Jwt:Audience`, `Otp:HmacSecret`, `Otp:DevCode`, `Otp:DevCodeEmails`, `Otp:LinkBaseUrl`, `Otp:AppLinkScheme`, `Otp:WebAppUrl`, `DobEncryption:Key`, `CareTeamEncryption:Key`, `Recovery:Secret`, `Resend:ApiKey`, `Resend:From`, `SocialSignIn:Enabled`, `Google:ClientId`, `Apple:ClientId`, `Cors:AllowedOrigins`, `Sentry:DSN`, `DeploymentMode` (`Standalone` default / `Cloud`), `Deployment:Environment`, `Server:Urls`. In docker-compose these arrive as env vars (`JWT_SECRET`, `OTP_HMAC_SECRET`, `DOB_ENCRYPTION_KEY`, `CARE_TEAM_ENCRYPTION_KEY`, `RECOVERY_SECRET`, `RESEND_API_KEY`, `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID`, `CORS_ALLOWED_ORIGINS`, `POSTGRES_*`, `HOST_SUFFIX`, …).
+- **Email codes locally**: `appsettings.Development.json` sets a fixed `Otp:DevCode`, accepted on a Development host only (`DevOtpCodePolicy`; on staging it is additionally fenced to `Otp:DevCodeEmails` domains, never in production). Without a `Resend:ApiKey` no email is delivered — use the dev code.
+- **For a real phone on the desk**: the default `Server:Urls` already binds `0.0.0.0:5050`; open the port in the machine's firewall.
 
-### 2. Apply schema + RLS
+### 2. Seed the denied-country blocklist (test mode)
 
-```bash
-supabase db reset
-# applies supabase/migrations/*.sql → schema from contracts/supabase-schema.sql + RLS from contracts/supabase-rls.sql
-```
+Nothing to do: the `denied_country_blocklist` table (Geofence module) is seeded with the OFAC list by EF Core `HasData` in `DeniedCountryBlocklistConfiguration`, so the startup migrations create it already filled. ~~`psql $LOCAL_DB_URL -c "INSERT …"`~~ (Supabase) no longer applies.
 
-### 3. Seed denied-country blocklist (test mode — short list)
-
-```bash
-psql $LOCAL_DB_URL -c "INSERT INTO denied_country_blocklist VALUES ('CU','ofac'),('IR','ofac'),('KP','ofac'),('SY','ofac');"
-```
-
-### 4. Configure Supabase Auth providers
-
-In Supabase Studio (`localhost:54323` by default):
-
-- **Email**: enable, mode `OTP`, code length 6, expiry 600 s.
-- **Google**: enable, paste a test OAuth client id + secret from the Google Cloud Console "Test users" project.
-- **Apple**: enable, paste test Apple Service ID + Team ID + Key ID + private key from Apple Developer "Sign In with Apple" test setup.
-- **Phone**: **disabled** (FR-001 directive).
-
-### 5. Deploy Edge Functions
-
-```bash
-cd ../supabase/functions
-for fn in auth-gate auth-attempt-record geofence-check handle-suggest handle-claim \
-           emergency-token-mint emergency-token-revoke emergency-token-resolve \
-           account-delete-intake account-delete-confirm account-delete-cancel account-delete-purge \
-           apple-revoke country-change language-change; do
-  supabase functions deploy $fn --no-verify-jwt  # for local dev only
-done
-```
-
-### 6. Generate emergency-token signing keys
-
-```bash
-cd ../supabase
-deno run --allow-all scripts/gen-emergency-keys.ts
-# → writes private key into Supabase secrets, public key into balsm-web/public/.well-known/emergency-keys.json
-```
-
-### 7. Bring up the public web
-
-```bash
-cd ../balsm-web
-pnpm install
-pnpm dev   # → http://localhost:3000
-```
-
-### 8. Bring up the Flutter monorepo
+### 3. Bring up the Flutter monorepo
 
 ```bash
 cd ../balsm_app
-fvm install                                   # honors .fvmrc (pins Flutter 3.41)
-fvm flutter --version                         # → Flutter 3.41.x stable, Dart 3.10.x
-dart pub global activate melos 7.0.0          # one-time
-melos bootstrap                               # resolves all packages + writes pubspec overrides
-melos run gen                                 # parallel build_runner across every package (drift / riverpod / freezed)
-melos run analyze                             # parallel `dart analyze` per package; fails on boundary lint violation
-melos run test                                # parallel `flutter test` per package
+fvm install                                   # honors .fvmrc (Flutter 3.47.4)
+fvm flutter --version                         # → Flutter 3.47.4, Dart 3.13.x
+fvm dart pub get                              # resolves the pub workspace incl. melos 7 (melos bootstrap equivalent)
+cp app/env/shared.example.json app/env/shared.json   # required, git-ignored; see app/env/README.md
+fvm dart run melos run gen                    # = bin/balsm gen: build_runner in every package that uses it (i69n bundles, drift, json)
+fvm dart run melos run analyze                # flutter analyze per package
+fvm dart run melos run boundaries             # custom_lint module-boundary rules
+fvm dart run melos run test                   # flutter test per package
 
-# Run the app
-cd app
-fvm flutter run --dart-define=SUPABASE_URL=http://localhost:54321 \
-                 --dart-define=SUPABASE_ANON_KEY=<from-supabase-start-output> \
-                 --dart-define=PUBLIC_WEB_BASE=http://localhost:3000
+# Run the app (brand `balsm`, environment dev | staging | prod)
+bin/balsm run balsm dev                       # or: fvm dart run tool/build.dart run balsm dev [--device=<id>]
 ```
 
-The `app` package is the runnable shell — it depends on `core` + every module and composes `go_router` from each module's `presentation/routes.dart`. Module packages are not directly runnable.
+What `bin/balsm run balsm <env>` expands to (from `app/`): `flutter run --flavor balsm -t lib/brands/balsm/main_balsm.dart --dart-define-from-file=env/balsm/<env>.json --dart-define-from-file=env/shared.json`. Flavors are **brand × environment**: the entrypoint is per brand (`main_<brand>.dart`), the environment is the per-env define file. (The earlier plan's `main_<flavor>.dart` + `env/<flavor>.json` + `API_BASE_URL` scheme is not what shipped.)
+
+- `app/env/<brand>/<env>.json` (tracked, non-secret): `APP`, `FLAVOR`, optional `HOST_SUFFIX` (`stg` on staging → `app-stg.balsm.health` / `api-stg.balsm.health`).
+- `app/env/shared.json` (git-ignored, copied from `shared.example.json`): `ENVS` (server presets — `Local` should point at your API, e.g. `http://localhost:5050`), `SENTRY_DSN`, `POSTHOG_API_KEY`, `POSTHOG_HOST` (default PostHog EU), `SOCIAL_SIGN_IN_ENABLED`, `GOOGLE_SERVER_CLIENT_ID`, `GOOGLE_IOS_CLIENT_ID`. Every key may be empty: empty `ENVS` → a single `Local` preset; empty `SENTRY_DSN` disables Sentry; empty `POSTHOG_API_KEY` disables analytics.
+- **Real device + `localhost`**: debug builds with a loopback preset sweep the LAN for a host answering `/api/v1/health` on that port (`DevHostLocator` / `DevHostInterceptor`); iOS asks once for local-network permission.
+- **i69n**: strings live in each package's `i18n/*.i69n.jsonc` (`messages` + `messages_ar`); after editing a bundle, re-run `gen` (build_runner) in that package. No inline `ar ? … : …` strings.
+- Always call the SDK through `fvm flutter …` / `fvm dart …`.
+
+The `app` package is the runnable shell — it depends on `core`, `balsm_api` and every module and composes the router from the modules. Module packages are not directly runnable.
+
+### 4. Dev Config overlay (server switching, flags, bug reports)
+
+- **Shake** the device to open Dev Config in every flavor; in `prod` it is read-only.
+- In `dev` and `staging` (`FlavorConfig.current.serverSwitchingEnabled`) it is also reachable from a "Dev config" pill on the welcome screen and a row in Profile. There you switch API server (the `ENVS` presets or a custom URL — persisted across relaunch), run "Check connection" (shows the backend's deployed version and health response), force feature flags on this device (production ignores overrides), and file a bug report with a screenshot.
+
+### 5. Web build + deploy
+
+```bash
+bin/balsm web balsm dev                       # build only → output/balsm/web/…
+deploy/web/deploy.sh staging                  # build + deploy to app-stg.balsm.health
+deploy/web/deploy.sh prod                     # build + deploy to app.balsm.health
+deploy/web/deploy.sh staging --dry-run        # build and print, deploy nothing
+```
+
+The web build is the **full signed-in app** (SQLite3MultipleCiphers WASM in IndexedDB, one tab at a time — see `balsm_app/docs/web-app.md`), plus the public routes. It is served by a Cloudflare Worker with static assets (`deploy/web/wrangler.jsonc`, `worker.js`), which also serves `/.well-known/*` (AASA / assetlinks), `/version/<brand>.json` (update manifest) and `/whats-new`. The host comes only from `HOST_SUFFIX` in `app/env/<brand>/<env>.json`.
 
 ### Boundary lint smoke test
 
 ```bash
 # Introduce a forbidden import (DO NOT COMMIT)
-echo "import 'package:profile/profile.dart';" >> packages/medications/lib/medications.dart
-melos run analyze
-# → expected error: no-module-to-module-imports: medications cannot import profile
-git checkout packages/medications/lib/medications.dart
+echo "import 'package:profile/profile.dart';" >> modules/medications/lib/medications.dart
+fvm dart run melos run boundaries
+# → expected: a balsm_boundary_lint error — medications cannot import profile
+git checkout modules/medications/lib/medications.dart
 ```
 
-(Run twice, once for `-d ios` and once for `-d android`.)
+(Run the app twice, once for `-d ios` and once for `-d android`.)
 
 ## Verify SC-001a — signup-to-home ≤90 s P50
 
 1. Wipe app data.
 2. Open the app cold → country picker pre-selects.
-3. Pick "Sign up with email", enter `test+eg@balsm.local`.
-4. Read the 6-digit code from the Supabase Studio Auth → Logs panel.
+3. In the single email entry (there is no separate sign-up door since 2026-09-25), enter `test+eg@balsm.local`.
+4. ⚠ (was: Supabase Studio Auth → Logs) Enter a password, tap Continue, accept "Send a code", and enter the fixed `Otp:DevCode` from the API's Development config (or the code from the Resend email when `Resend:ApiKey` is set).
 5. Enter the code → consolidated disclosure renders → tap Continue → home.
 6. Stopwatch should read ≤ 90 s.
 
-Repeat with Google + Apple test accounts, and with KSA + UAE country pre-selects.
+Repeat with KSA + UAE country pre-selects. Google + Apple only once social sign-in is enabled (`SOCIAL_SIGN_IN_ENABLED` in the app, `SocialSignIn:Enabled` in the API — both off by default).
 
 ## Verify US2 — emergency card visible + QR resolves
 
@@ -166,7 +153,7 @@ Repeat with Google + Apple test accounts, and with KSA + UAE country pre-selects
 3. Save → tap "Mint QR" → choose TTL = 24 h.
 4. **iOS**: lock the device → swipe to widgets → "Add widget" → pick "Balsm Emergency" → see blood type + top allergies + top conditions + contact name in `preferred_language`.
 5. **Android**: lock the device → swipe down for quick-settings → tap the Balsm tile → see the same card.
-6. Scan the QR with a second device's camera → `localhost:3000/emergency/<token>#k=<key>` opens → labels in `preferred_language` + free-text PHI verbatim + tap-to-call works.
+6. Scan the QR with a second device's camera → the web app's `/t/<jti>#k=<key>` opens (`/emergency/<jti>` is kept as a legacy alias) → labels in `preferred_language` + free-text PHI verbatim + tap-to-call works.
 7. In app: revoke the token → scan the old QR again → "This emergency link has expired" within 5 s (SC-014).
 
 ## Verify SC-004 — medication reminder fires offline ≥7 d
@@ -187,16 +174,16 @@ Repeat for "Skip" (verify reason picker) and "Snooze 15 min".
 ### In-app
 
 1. Settings → Account → Delete account → ≤2 taps from settings root (SC-012).
-2. Re-auth with email OTP / Google / Apple.
+2. Re-auth (password, or the `delete`-purpose email code since 2026-10-12; Google / Apple when enabled).
 3. Pre-confirmation screen lists exactly what is retained / hard-deleted / wiped (FR-031).
 4. Tap Confirm → app signs out everywhere → sign back in → only the cancel-deletion flow appears.
-5. Wait 7 days in Supabase Studio with `update user_account set deletion_grace_until = now() - interval '1 minute' where id = ...;` → trigger purge via `supabase functions invoke account-delete-purge`.
-6. Verify: `auth.users` row gone, `username_reservation.released_at` set, `emergency_qr_token` rows gone, `deletion_log` row present with `apple_revoke_status` set.
+5. ⚠ (was: Supabase Studio + `supabase functions invoke account-delete-purge`) Move `deletion_grace_until` into the past in the API's database (SQLite file or Postgres) and let the API's purge job run — the purge is an API hosted job now (`research.md` §31); exact local trigger not re-verified for this update.
+6. Verify: identity rows (`user_identities`, replaces `auth.users`) gone, `username_reservation.released_at` set, `emergency_qr_token` rows gone, `deletion_log` row present with `apple_revoke_status` set.
 
 ### Web
 
-1. Open `localhost:3000/account/delete` on a phone that has NEVER installed the app.
-2. Same three-channel re-auth.
+1. Open the web app's `/delete-account` on a phone that has NEVER installed the app.
+2. Same re-auth (email code with purpose `delete`).
 3. Same pre-confirmation screen + final screen.
 
 ## Verify SC-006 + SC-016 — PHI-leak guardrails
@@ -204,10 +191,10 @@ Repeat for "Skip" (verify reason picker) and "Snooze 15 min".
 1. Run the CI fuzz harness locally:
    ```bash
    cd balsm_app
-   fvm flutter test test/phi_leak_fuzz_test
+   cd app && fvm flutter test ../test/phi_leak_fuzz_test --exclude-tags e2e   # as in .github/workflows/ci.yml
    ```
 2. Test exercises ≥50 synthetic PHI payloads through:
-   - Sentry `beforeSend` (per `contracts/crash-allowlist.json`).
+   - Sentry `beforeSend` and the telemetry scrubber (deny-by-default `kTelemetryAllowlist` in `packages/core/lib/src/telemetry/`, which also covers PostHog).
    - Dio network interceptor (per research §13).
    - Network capture asserts zero non-allowlisted field names on the wire.
 
@@ -218,8 +205,10 @@ Repeat for "Skip" (verify reason picker) and "Snooze 15 min".
 3. Switch to `en` → LTR.
 4. Golden test suite:
    ```bash
-   fvm flutter test test/golden
+   cd app && fvm flutter test ../test/golden
    ```
+
+Note (as-built): the string catalogs are **English + one Arabic bundle** (`messages.i69n.jsonc` / `messages_ar.i69n.jsonc`). `ar-EG` / `ar-SA` / `ar-AE` are registered framework locales (dates, week start) but all render the same Arabic strings — there are no per-dialect string variants.
 
 ## Verify Q1 — global signup
 
@@ -235,26 +224,27 @@ Repeat for "Skip" (verify reason picker) and "Snooze 15 min".
 3. Sign out.
 4. Change device locale + SIM to KSA.
 5. Sign in with same email → home renders with `country_code=EG` data + `preferred_language=ar-EG` (last stored values).
-6. Open Settings → Country → KSA → re-auth (email OTP) → re-accept SDAIA disclosure → confirm. `country_code` becomes `SA`; handle / emergency QR / medication / sessions are unchanged.
+6. Open Settings → Country → KSA → re-auth → re-accept SDAIA disclosure → confirm. `country_code` becomes `SA`; handle / emergency QR / medication / sessions are unchanged.
 
 ## Smoke tests for each clarification
 
 - **Q1 (global)**: device locale = `FR` → signup completes; device locale = `CU` → blocked.
-- **Q2 (single EU region)**: `supabase status` confirms project region is `eu-west-1`.
+- **Q2 (single EU region)**: ⚠ (was: `supabase status`) No Supabase project exists. Cloud data lives in the API's PostgreSQL 16 (docker-compose on the Balsm-operated host); confirm residency from that host's region.
 - **Q3 (national-ID deferred)**: signup completes without national-ID; emergency-card editor presents the field as optional with the EG / SA / AE country-aware validator only if the user types something.
 - **Q4 (UUID v7 PKs)**: `select id from medication_dose_event limit 1;` on the on-device DB → returns a 16-byte BLOB starting with the current millisecond timestamp.
 - **Q5 (deferred handle-claim)**: signup lands on home without a handle-claim step in the flow.
 
 ## Continuous Integration
 
-- GitHub Actions workflow runs on every PR:
-  1. `flutter analyze` + `flutter test` + golden diffs.
-  2. `phi_leak_fuzz_test` — SC-006 + SC-016.
-  3. `denied_country_blocklist` YAML diff against the embedded copy.
-  4. `crash-allowlist.json` schema validation.
-  5. Translation Catalog completeness ≥98% per language (SC-203).
-  6. Drift schema + generated code up to date.
-  7. iOS + Android release build.
+- As built (`balsm_app/.github/workflows/ci.yml`): runs on pushes to `main` / `develop` / `release/**` and on PRs targeting them (work branches get CI through their PR):
+  1. Hygiene — reject absolute machine paths in tracked files.
+  2. `flutter analyze` across all packages (after drift codegen in `core`).
+  3. `phi_leak_fuzz_test` — SC-006 + SC-016.
+  4. Translation completeness (`test/i18n`) — SC-203.
+  5. Web release build + `.well-known` public-route asset validation; Android APK and iOS (no codesign) release builds for `balsm · prod`.
+  6. Coverage → Codecov.
+- ⚠ Planned but not found as separate CI steps in this update: `denied_country_blocklist` YAML diff, `crash-allowlist.json` schema validation, golden diffs in CI.
+- API CI lives in `Balsm-API-DotNet/.github/workflows/` (`ci.yml`, `p001-api-ci.yml`; staging/production deploys via `deploy-staging.yml` / `deploy-production.yml`).
 
 ## Reviewers' sign-off checklist (before store submission)
 
@@ -266,5 +256,5 @@ Repeat for "Skip" (verify reason picker) and "Snooze 15 min".
 - [ ] Legal/PDPL Egypt: PDPC controller registration filed.
 - [ ] Legal/PDPL KSA: SDAIA controller registration filed.
 - [ ] Legal/PDPL UAE: UAE Data Office controller registration filed.
-- [ ] Localization: ≥98% completeness in `ar-EG`, `ar-SA`, `ar-AE`, `en`.
+- [ ] Localization: ≥98% completeness in `ar` and `en` (the two shipped catalogs; ar-EG/SA/AE share the `ar` bundle).
 - [ ] Store-submission owner: privacy nutrition label + Data Safety form per regional storefront.

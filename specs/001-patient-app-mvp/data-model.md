@@ -3,9 +3,11 @@
 Two storage planes — strictly separate.
 
 - **Cloud plane (PostgreSQL 16, EF Core 10 + Npgsql, single EU region)** — non-PHI only per ADR-10 + Q2 resolution. **Application-layer authorization** via ASP.NET Core policies (not PostgreSQL RLS — removed 2026-06-17 pivot, research §28). Email is the recovery identifier.
-- **On-device plane (SQLite via drift, SQLCipher-encrypted)** — all PHI. UUID v7 primary keys across every PHI table per Q4 resolution + ADR-12. Append-only triggers on `medication_dose_event`.
+- **On-device plane (SQLite via drift, SQLCipher-encrypted)** — all PHI. UUID v7 primary keys across every PHI table per Q4 resolution + ADR-12. Append-only triggers on `medication_dose_event` (*as built: `dose_events`*).
 
 Cross-references use `[[name]]` style for related tables in the same plane; cross-plane links are described in prose.
+
+**As-built sources (aligned 2026-10-17)**: cloud — EF Core configurations + migrations per module in `Balsm-API-DotNet/src/Modules/<Module>/Balsm.<Module>.Infrastructure/{Configuration,Migrations}/` (branch `feature/phase-01/mvp`); on-device — the raw-SQL schema in `balsm_app/packages/core/lib/src/db/app_database.dart` and the module data sources (branch `feature/mvp`). Annotations "Changed YYYY-MM-DD" record deliberate changes (date from git history); "As built … (gap)" marks divergences that look unfinished — the model text is kept as the target and the item is tracked in `gaps.md`.
 
 ---
 
@@ -13,7 +15,7 @@ Cross-references use `[[name]]` style for related tables in the same plane; cros
 
 ### 1.1 `public.user_identities` *(replaces Supabase-managed `auth.users` — 2026-06-17 pivot)*
 
-Custom-managed by `Balsm.Modules.Auth`. Three providers per FR-001: `email` (OTP), `google` (OIDC), `apple` (OIDC). Phone provider **disabled**.
+Custom-managed by `Balsm.Modules.Auth`. Three providers per FR-001: `email` (OTP), `google` (OIDC), `apple` (OIDC). Phone provider **disabled**. *Changed 2026-07-19*: the `email` provider also carries a password (sign-in by email + password); *2026-08-02 / 2026-09-25*: email OTP is no longer a stand-alone login — it is the fallback code after a failed password attempt (`continue`), password reset (`reset`) and deletion proof (`delete`).
 
 | Column | Type | Constraint | Notes |
 |---|---|---|---|
@@ -24,12 +26,32 @@ Custom-managed by `Balsm.Modules.Auth`. Three providers per FR-001: `email` (OTP
 | `email_normalized` | citext | NULLABLE | Populated for `email` + `google` providers; Apple `hide-my-email` relay accepted verbatim. |
 | `email_confirmed_at` | timestamptz | NULLABLE | Set on first successful OTP verify or OIDC email-verified claim. |
 | `created_at` | timestamptz | NOT NULL DEFAULT now() | |
+| `password_hash` | text | NULLABLE | *Changed 2026-07-19*: Argon2 hash; NULL for passwordless / OIDC identities. |
+| `password_set_at` | timestamptz | NULLABLE | *Changed 2026-07-19*. Setting or resetting a password revokes all of the user's refresh tokens (*2026-09-25*). |
 
 **Unique constraints**: `UNIQUE(provider, provider_subject)` — prevents duplicate identities; `UNIQUE(email_normalized) WHERE provider = 'email'` — one email account.
 
+*As built*: `provider` is `varchar(20)` with the CHECK above. **No database-level FK** to `user_account` (or any cross-module FK in §1): each module owns its tables through its own DbContext (AGENTS §2.4 — no shared tables between contexts), so `ON DELETE CASCADE` is application-enforced by the deletion purge. Only `UNIQUE(provider, provider_subject)` exists — the partial `UNIQUE(email_normalized) WHERE provider='email'` index is **not** in any migration (gap).
+
 **Replaces**: `auth.users.id` FK — `public.user_account.id` is now a generated UUID with no dependency on a managed auth table. `raw_app_meta_data.provider` → `user_identities.provider`. `raw_user_meta_data.country_code_at_signup` → captured in `user_account.country_code` at signup.
 
-**JWT sessions** (replaces Supabase sessions): `public.user_refresh_token (id uuid PK, user_id uuid FK, token_hash text NOT NULL, device_id uuid NOT NULL, expires_at timestamptz NOT NULL, revoked_at timestamptz)` — issued by `Balsm.Infrastructure.Auth.JwtService`; 30-day expiry; revoked on sign-out or session-revoke.
+**JWT sessions** (replaces Supabase sessions): `public.user_refresh_token (id uuid PK, user_id uuid FK, token_hash text NOT NULL, device_id uuid NOT NULL, expires_at timestamptz NOT NULL, revoked_at timestamptz)` — issued by `Balsm.Infrastructure.Auth.JwtService`; 30-day expiry; revoked on sign-out or session-revoke. *As built*: `token_hash` = lowercase hex SHA-256 of a 512-bit random value, `UNIQUE(token_hash)` + index `(user_id, revoked_at)`; refresh rotates single-use (old row revoked, new row inserted).
+
+### 1.1a `public.otp_challenge` — **NEW 2026-07-18**
+
+Persisted email-code challenge (replaces the Supabase-managed OTP). Owned by the Auth module.
+
+| Column | Type | Constraint | Notes |
+|---|---|---|---|
+| `id` | uuid | PRIMARY KEY DEFAULT gen_random_uuid() | |
+| `email_normalized` | text | NOT NULL | Lowercased email the code was sent to. |
+| `code_hash` | text | NOT NULL | Hash of the 6-digit code — the raw code is never stored. |
+| `link_token_hash` | text | NULLABLE | *Changed 2026-07-30*: hash of the single-use magic-link token (`GET /auth/otp/link` → `POST /auth/otp/verify-link`). |
+| `expires_at` | timestamptz | NOT NULL | 10-min expiry (`expires_in_seconds: 600`). |
+| `created_at` | timestamptz | NOT NULL | |
+| `consumed_at` | timestamptz | NULLABLE | Set on successful verify, and on every older unconsumed challenge when a new one is requested (only the newest is valid). |
+
+**Index**: `(email_normalized, consumed_at)` — verify looks up the latest unconsumed challenge. The purpose (`continue` / `reset` / `delete`) is not stored; it only selects whether and which email is sent.
 
 ### 1.2 `public.user_account`
 
@@ -37,10 +59,16 @@ Spec entities: **User Account (cloud, non-PHI)** + global-account invariants fro
 
 | Column | Type | Constraint | Notes |
 |---|---|---|---|
-| `id` | uuid | PRIMARY KEY DEFAULT gen_random_uuid() | Generated UUID; no FK to managed auth table (2026-06-17 pivot). Referenced by `user_identities.user_id`. |
+| `id` | uuid | PRIMARY KEY DEFAULT gen_random_uuid() | Generated UUID; no FK to managed auth table (2026-06-17 pivot). Referenced by `user_identities.user_id`. *Changed 2026-09-30*: may instead be the client-proposed offline account id (UUIDv7, `client_account_id` on `POST /auth/otp/verify`) when the email is new and the id is unused; never an id still held by a purged user's identity (*2026-10-01*). |
 | `handle` | citext | UNIQUE, NULLABLE | FR-002 — 3–30 chars, `[a-z0-9_.]`, case-insensitive, country-agnostic. NULL until post-signup claim. |
+| `first_name` | varchar(64) | NULLABLE | *Changed 2026-07-30*. |
+| `last_name` | varchar(64) | NULLABLE | *Changed 2026-07-30*. `display_name` is derived from first + last. |
 | `display_name` | text | NULLABLE | FR-006. |
 | `bio` | text | NULLABLE | FR-006. |
+| `gender` | varchar(16) | NULLABLE | *Changed 2026-07-21* (self-editable identity profile, `PATCH /account/profile`). |
+| `nationality` | varchar(64) | NULLABLE | *Changed 2026-07-21*. |
+| `phone` | varchar(32) | NULLABLE | *Changed 2026-07-21*. Plaintext; not an auth identifier. |
+| `national_id_ciphertext` | bytea | NULLABLE | *Changed 2026-07-21*: national ID, AES-256-GCM with the same service/key layout as DOB; decrypted on `GET /account/self` with an FR-048 audit row. A second encrypted identity field in the cloud row beyond the one documented DOB exception — see gaps. |
 | `date_of_birth_ciphertext` | bytea | NULLABLE | **PHI** per 2026-06-15 Path-ii clarification. Field-level encrypted via **AES-256-GCM in the .NET application layer** (`DobEncryptionService`); replaces pgcrypto pgp_sym per research §30. Key hierarchy: a **master key from a managed secret store** (never a committed env file), a **per-user subkey = HKDF(master, userId)**, and a **random 96-bit GCM nonce generated per encryption and stored alongside the ciphertext** (never derived from a counter — a repeated nonce under one key is catastrophic). The key/nonce NEVER enter Postgres session state, logs, replication, or backups. Decrypted on demand only where the date is needed (age-gate); `GET /account/self` reads the derived `dob_year` column instead. Captured lazily on first age-gated action. |
 | `dob_year` | smallint | NULLABLE | Derived non-PHI year-of-birth, written at DOB-set time so `GET /account/self` never decrypts on read. |
 | `dob_key_version` | smallint | NULLABLE | Version of the master key that sealed this row; lets annual key rotation proceed incrementally (rotate-on-read re-seals with the current version). |
@@ -51,6 +79,10 @@ Spec entities: **User Account (cloud, non-PHI)** + global-account invariants fro
 | `deletion_grace_until` | timestamptz | NULLABLE | Set when entering DELETION_REQUESTED; cron purges when now() > value. May be shifted forward by FR-046 lockout-pause logic, capped at `deletion_confirmed_at + 14 days`. |
 | `created_at` | timestamptz | NOT NULL DEFAULT now() | |
 | `updated_at` | timestamptz | NOT NULL DEFAULT now() | Trigger refreshes on every UPDATE. |
+
+*As built (gap)*: neither `dob_year` nor `dob_key_version` exists in the EF model/migrations; `GET /account/self` decrypts the DOB on every read (and returns the full date, *2026-07-21*).
+
+> The RLS / Edge-Function wording in the rest of §1.2 (and in §1.5, §1.12, §5) predates the 2026-06-17 pivot; read "RLS" as ASP.NET Core application-layer authorization and "Edge Function" as the corresponding .NET endpoint. *As built*: handle uniqueness is a filtered unique index `(handle) WHERE handle IS NOT NULL` on `citext`; `country_code` is `varchar(2)`.
 
 **Uniqueness invariants enforced by RLS + DB constraints (FR-300, FR-302, SC-300)**:
 - Email uniqueness via `auth.users.email` (Supabase native).
@@ -77,6 +109,9 @@ Spec entity: **Active Session** (FR-004 + US5).
 | `first_seen_at` | timestamptz | NOT NULL DEFAULT now() | |
 | `last_activity_at` | timestamptz | NOT NULL DEFAULT now() | Refreshed by per-request Edge middleware. |
 | `revoked_at` | timestamptz | NULLABLE | Set by remote logout (US5 #2/#3). |
+| `refresh_token_id` | uuid | NOT NULL | *As built (2026-06-19)*: the `user_refresh_token` row this session rides on. |
+
+*As built (gap)*: no auth path creates `active_session` rows yet, and `last_activity_at` is not refreshed per request.
 
 **Lifecycle**: created on successful auth → updated on every authenticated request → revoked on user-initiated logout / "sign out everywhere" / deletion grace entry. Hard-deleted at purge (day 7).
 
@@ -94,7 +129,7 @@ Spec entity: **Account Lockout** (FR-007 + SC-013).
 | `rolling_window_started_at` | timestamptz | NOT NULL DEFAULT now() | 10-min sliding window. |
 | `locked_until` | timestamptz | NULLABLE | Set when attempts ≥ 5; lockout = 15 min. |
 
-**Lifecycle**: incremented by the .NET auth pipeline (`OtpService` / OIDC handlers) on every failed credential or OTP entry; consulted before each verify.
+**Lifecycle**: incremented by the .NET auth pipeline (`OtpService` / OIDC handlers) on every failed credential or OTP entry; consulted before each verify. *As built (gap)*: the table is only read (at `POST /auth/otp/request`); no handler increments `failed_attempts` or sets `locked_until`.
 
 **Targeted-lockout DoS guard (2026-07-17)**: because a lockout keys on the victim's identifier, an attacker could submit 5 bad codes per window to keep a victim locked out. Mitigation: a failed attempt from an *unverified* source (new IP band / no prior verified session) requires passing CAPTCHA before it counts toward `failed_attempts`; verified-context failures count normally. Additionally, a lockout event MUST NOT shift a `deletion_grace_until` deadline (FR-046 interaction is capped) — otherwise the same attack manipulates deletion timing.
 
@@ -122,17 +157,34 @@ Spec entity: **Emergency QR Token** (FR-016, FR-017, FR-018, FR-034).
 | `jti` | uuid | PRIMARY KEY DEFAULT gen_random_uuid() | Token id; appears in the signed payload. |
 | `user_id` | uuid | NOT NULL REFERENCES public.user_account(id) ON DELETE CASCADE | Binds token to originating user (FR-034). |
 | `ciphertext` | bytea | NOT NULL | AES-256-GCM ciphertext of the emergency-card snapshot; symmetric key lives in the URL fragment client-side per research §6. |
-| `profile_etag` | char(8) | NOT NULL | Hex8 hash of the encrypted snapshot at mint time; stale-detect on resolve. |
-| `ttl_seconds` | int | NOT NULL CHECK (ttl_seconds IN (3600, 21600, 86400, 604800)) | FR-017 — overrides ±1 h / ±6 h / ±24 h / ±7 d. Default 86400. |
-| `expires_at` | timestamptz | NOT NULL | Computed `created_at + ttl_seconds * interval '1 second'`. |
+| `profile_etag` | char(8) | NOT NULL | Hex8 hash of the encrypted snapshot at mint time; stale-detect on resolve. *As built*: `varchar(8)`. |
+| `type` | varchar(16) | NOT NULL DEFAULT 'profile' | *Changed 2026-09-15* (spec v2.0): envelope type returned by resolve; future delegation tokens add values. |
+| `ttl_seconds` | int | NOT NULL CHECK (ttl_seconds IN (0, 3600, 21600, 86400, 604800)) | FR-017 — overrides ±1 h / ±6 h / ±24 h / ±7 d. Default 86400. *Changed 2026-09-14*: `0` = permanent profile QR. |
+| `expires_at` | timestamptz | NULLABLE | Computed `created_at + ttl_seconds * interval '1 second'`. *Changed 2026-09-14*: NULL for a permanent token (`ttl_seconds = 0`). |
 | `revoked_at` | timestamptz | NULLABLE | Set on user-initiated revoke OR on new-mint (FR-018). |
 | `created_at` | timestamptz | NOT NULL DEFAULT now() | |
 
-`jti` is a 128-bit CSPRNG UUIDv4 (never a timestamp-prefixed v7 — the resolve surface is public, so the id must carry no structure). See `contracts/emergency-token.md`.
+`jti` is a 128-bit CSPRNG UUIDv4 (never a timestamp-prefixed v7 — the resolve surface is public, so the id must carry no structure). See `contracts/emergency-token.md`. *Changed 2026-09-14*: for permanent tokens the client mints the jti (offline-first) and the mint is idempotent per jti; the ciphertext is replaced in place via `PUT /emergency-qr/{jti}/ciphertext`. *Changed 2026-09-15*: the plaintext `preferred_language` column was dropped — language lives inside the encrypted payload.
 
 **Lifecycle**: new mint sets `revoked_at = now()` on the user's prior active row in the same transaction. Resolve query (.NET resolve endpoint): `WHERE jti = $1 AND revoked_at IS NULL AND expires_at > now()`.
 
-**Index**: partial unique index `(user_id) WHERE revoked_at IS NULL` — one active token per user (FR-018). The expiry is checked in the resolve query/app layer, NOT in the index predicate: `now()` is not IMMUTABLE and cannot appear in a Postgres partial-index predicate (the earlier `... AND expires_at > now()` form is invalid — corrected in `supabase-schema.sql`).
+**Index**: partial unique index `(user_id) WHERE revoked_at IS NULL` — one active token per user (FR-018). The expiry is checked in the resolve query/app layer, NOT in the index predicate: `now()` is not IMMUTABLE and cannot appear in a Postgres partial-index predicate (the earlier `... AND expires_at > now()` form is invalid — corrected in `supabase-schema.sql`). *As built (gap)*: `IX_emergency_qr_token_user_id` has the filter but is **not unique**; the invariant is held only by the mint handler.
+
+### 1.6a `public.qr_scan_record` — **NEW 2026-09-15** (spec v2.0 scan history)
+
+One row per successful public resolve; never the scanner's identity. Read by `GET /emergency-qr/scans` (owner only, newest first, max 50). Failed resolves are not recorded.
+
+| Column | Type | Constraint | Notes |
+|---|---|---|---|
+| `id` | uuid | PRIMARY KEY | |
+| `token_id` | uuid | NOT NULL | The resolved `emergency_qr_token.jti`. |
+| `owner_user_id` | uuid | NOT NULL | Token owner. |
+| `resolved_at` | timestamptz | NOT NULL | |
+| `client_class` | varchar(16) | NOT NULL | Coarse scanner class from User-Agent: `app` / `web` / `unknown`; the raw UA never persists. |
+| `country` | varchar(2) | NULLABLE | Coarse geo when configured. |
+| `created_at` | timestamptz | NOT NULL | Mirrors `resolved_at`. |
+
+**Index**: `(owner_user_id, resolved_at)`.
 
 ### 1.7 `public.deletion_log`
 
@@ -208,7 +260,7 @@ Per FR-048. Per-SELECT entry for every read of `user_account` (Constitution Prin
 | `source_ip` | inet | NULLABLE | From Cloudflare-injected header. |
 | `correlation_id` | uuid | NOT NULL | Echoed from request. |
 
-Lifecycle: inserted by an `AFTER SELECT` analogue (Postgres can't trigger on SELECT, so the audit row is INSERTed from the Edge Function path that wraps every authenticated user_account read — `get-self`). Hard-deleted alongside `user_account` on day-7 purge (ON DELETE CASCADE).
+Lifecycle: inserted by an `AFTER SELECT` analogue (Postgres can't trigger on SELECT, so the audit row is INSERTed from the Edge Function path that wraps every authenticated user_account read — `get-self`). Hard-deleted alongside `user_account` on day-7 purge (ON DELETE CASCADE). *As built (2026-07-21)*: written by `GET /account/self` only when it decrypts DOB or national ID; `correlation_id` is a fresh random UUID (not the request's) and `source_ip` is NULL — propagation is an open follow-up (gap).
 
 **Index**: `(target_user_id, read_at DESC)` — covers compliance-audit queries.
 
@@ -220,11 +272,20 @@ Original P001 intent (retained for P002 reference, NOT implemented): cloud schem
 
 ---
 
+### 1.14 Other cloud tables (cross-reference only)
+
+- `care_provider` + `care_team_audit_log` (CareTeam module, *2026-09-24*) — the patient's care-team cloud mirror; specified in spec 003, not P001. Purged with the account (*2026-09-24*).
+- CareDirectory (public NON-PHI care places + offline map packs) — its own spec.
+
+---
+
 ## 2. On-device plane (SQLite via drift, SQLCipher-encrypted, PHI)
 
 **UUID storage — normative (2026-07-17)**: EVERY UUID column across EVERY on-device PHI table below — primary keys AND foreign keys (`id`, `health_profile_id`, `medication_id`, `parent_event_id`, `user_id`, etc.) — is stored as **TEXT** in the canonical lowercase hyphenated form (e.g. `018f...-...`), populated with **UUID v7** at insert. The earlier `BLOB(16)` notation is superseded: the implemented DAOs diverged (profile wrote BLOB into TEXT-affinity columns while medications wrote TEXT — see `gaps.md` G13), which silently breaks joins and can orphan the `medication_dose_event.parent_event_id` correction chain, defeating the append-only integrity guarantee. One encoding, TEXT, everywhere; a round-trip integrity test (write → read → compare + join across tables) is required. Column-type cells below that say `BLOB(16)` mean "TEXT holding a canonical UUID v7". All timestamps are stored as `INTEGER` UTC milliseconds since epoch; display zone resolved per country at render time (FR-215).
 
-**Emergency lock-screen snapshot (opt-in)**: the `emergency_qr_local_snapshot` / native app-group copy that feeds the iOS WidgetKit widget and Android tile shows PHI (blood type, top allergies/conditions, primary contact) WITHOUT device unlock, in storage weaker than the SQLCipher DB. It is therefore **disabled by default**; enabling requires an explicit in-app opt-in that records a disclosure snapshot, and the iOS app-group container uses file protection class `.completeUntilFirstUserAuthentication`.
+*As built (verified 2026-10-17)*: every id / FK column in `_phiSchema` (`balsm_app/packages/core/lib/src/db/app_database.dart`) is declared `TEXT` and every data source writes the canonical string — the G13 BLOB/TEXT split is resolved. The schema is raw SQL applied idempotently in `beforeOpen` (`CREATE … IF NOT EXISTS` + `_ensureColumn` patches, `schemaVersion` 1), with `PRAGMA foreign_keys = ON`. **Timestamps are not yet uniform (gap)**: `medications`, `dose_events`, `health_record`, `prescription`, `appointment`, `check_in` hold ISO-8601 `TEXT`; `care_provider`, `care_provider_file`, `disclosure_acceptance`, `sync_outbox` hold `INTEGER` UTC ms; `health_profile.updated_at` and the `created_at` of `allergy` / `chronic_condition` / `emergency_contact` are declared `TEXT` but written as INTEGER ms. The INTEGER-ms rule above remains the target.
+
+**Emergency lock-screen snapshot (opt-in)** — *not built as of 2026-10-17 (no `emergency_qr_local_snapshot` table or widget/tile feed exists)*: the `emergency_qr_local_snapshot` / native app-group copy that feeds the iOS WidgetKit widget and Android tile shows PHI (blood type, top allergies/conditions, primary contact) WITHOUT device unlock, in storage weaker than the SQLCipher DB. It is therefore **disabled by default**; enabling requires an explicit in-app opt-in that records a disclosure snapshot, and the iOS app-group container uses file protection class `.completeUntilFirstUserAuthentication`.
 
 ### 2.1 `health_profile`
 
@@ -245,6 +306,8 @@ Spec entity: **Health Profile (on-device PHI)** — FR-009.
 
 One row per device per user; if multiple devices, each carries its own copy (no on-device sync in P001).
 
+*As built*: `health_profile (id TEXT PK, user_id TEXT NOT NULL, blood_type TEXT, weight_kg REAL, height_cm REAL, updated_at TEXT NOT NULL)`. *Changed 2026-07-21*: the identity fields (`full_name` → `first_name`/`last_name`, `dob`, `national_id`, phone) live on the cloud `user_account` (§1.2, `PATCH /account/profile`) rather than on-device; `email_personal` is not stored. *Changed 2026-09-09*: `weight_kg`, `height_cm` added. `blood_type` has no CHECK constraint; no `created_at`. A self row is created on first sign-in (`ensureSelfHealthProfile`), and `user_id` is the account id (UUIDv7; client-generated for an offline account, *2026-09-30*), not a Supabase id.
+
 ### 2.2 `allergy`
 
 Spec entity: **Allergy** (subset of Health Profile).
@@ -262,6 +325,8 @@ Spec entity: **Allergy** (subset of Health Profile).
 
 **Index**: `(health_profile_id, priority DESC)` — covers the emergency-card top-3 query.
 
+*As built*: `allergy (id, health_profile_id → health_profile ON DELETE CASCADE, name NOT NULL, severity TEXT NOT NULL, is_controlled_substance INTEGER NOT NULL DEFAULT 0, created_at)`. Not built (gap): `category`, `priority` + its index, `updated_at`, and the CHECK constraints; ordering is by `created_at`.
+
 ### 2.3 `chronic_condition`
 
 | Column | Type | Constraint | Notes |
@@ -269,9 +334,13 @@ Spec entity: **Allergy** (subset of Health Profile).
 | `id` | BLOB(16) | PRIMARY KEY | UUID v7. |
 | `health_profile_id` | BLOB(16) | NOT NULL REFERENCES health_profile(id) | |
 | `name` | TEXT | NOT NULL | Free text — SNOMED CT enrichment deferred (cert table). |
+| `icd10_code` | TEXT | NULLABLE | *Changed 2026-07-17* (G7): optional ICD-10 code alongside the verbatim name. |
+| `onset_year` | INTEGER | NULLABLE | *Changed 2026-07-17* (G7). |
 | `priority` | INTEGER | NOT NULL DEFAULT 0 | Sort key for emergency-card top-2. |
 | `created_at` | INTEGER | NOT NULL | |
 | `updated_at` | INTEGER | NOT NULL | |
+
+*As built*: FK `ON DELETE CASCADE`; `priority` and `updated_at` are not built (gap).
 
 ### 2.4 `emergency_contact`
 
@@ -288,6 +357,8 @@ Spec entity: **Emergency Contact**.
 | `priority` | INTEGER | NOT NULL DEFAULT 0 | Sort key for emergency-card primary. |
 | `created_at` | INTEGER | NOT NULL | |
 | `updated_at` | INTEGER | NOT NULL | |
+
+*As built (2026-06-28)*: `emergency_contact (id, health_profile_id → health_profile ON DELETE CASCADE, name NOT NULL, phone NOT NULL, relation TEXT, is_primary INTEGER NOT NULL DEFAULT 0, created_at)` — `phone_primary` → `phone`, `relationship` → `relation`, and a boolean `is_primary` instead of an integer `priority`. `phone_alternate` and `updated_at` are not built (gap).
 
 ### 2.5 `medication`
 
@@ -306,6 +377,8 @@ Spec entity: **Medication**.
 | `notes` | TEXT | NULLABLE | |
 | `created_at` | INTEGER | NOT NULL | |
 | `updated_at` | INTEGER | NOT NULL | |
+
+*As built*: table **`medications`** — `id TEXT PK, user_id TEXT NOT NULL, health_profile_id TEXT (Changed 2026-07-23: dependants seam, backfilled from the user's profile; indexed), name NOT NULL, dose_amount TEXT (nullable), schedule_type TEXT NOT NULL, schedule_config TEXT NOT NULL (JSON), start_date TEXT NOT NULL, end_date TEXT, is_controlled INTEGER NOT NULL DEFAULT 0, notes TEXT (Changed 2026-09-30)`. *Changed 2026-09-30*: `schedule_type` ∈ `once | daily | everyHours | everyDays` (`weekly` / `custom` kept for older rows); `schedule_config` = `{ times[], days?, interval?, frequency_note?, duration?, duration_note? }` — see `contracts/medication-scheduler.md` and `balsm_app/docs/medications.md`. Deleting a medication is a soft delete (`end_date` = yesterday), so dose history survives. No `created_at` / `updated_at` columns.
 
 ### 2.6 `medication_dose_event` (append-only)
 
@@ -333,6 +406,8 @@ CREATE TRIGGER med_dose_event_no_delete BEFORE DELETE ON medication_dose_event
 
 **Index**: `(medication_id, scheduled_at)` — covers "Today" + history.
 
+*As built*: table **`dose_events`** — `id TEXT PK, medication_id TEXT NOT NULL REFERENCES medications(id), scheduled_at TEXT NOT NULL, recorded_at TEXT NOT NULL (= actual_at), outcome TEXT NOT NULL, parent_event_id TEXT, snooze_until TEXT`; triggers `dose_events_no_update` / `dose_events_no_delete` enforce append-only. Outcomes match the list above (enforced in Dart, no CHECK). Not built (gap): `reason`, `note`, `created_at` (so no past-dated-insert guard), the `parent_event_id` self-FK, and the `(medication_id, scheduled_at)` index.
+
 ### 2.7 `disclosure_acceptance` (on-device canonical)
 
 Spec entity: **Onboarding Disclosure Record** — FR-040, FR-219.
@@ -349,6 +424,23 @@ Spec entity: **Onboarding Disclosure Record** — FR-040, FR-219.
 | `accepted_at` | INTEGER | NOT NULL | UTC ms. |
 
 **Uniqueness**: `(user_id, disclosure_id, version)` UNIQUE.
+
+*Changed 2026-07-17* (G1 — persisted on-device): `disclosure_acceptance (id TEXT PK, disclosure_id NOT NULL, version NOT NULL, country_code NOT NULL, supervisory_authority_name NOT NULL, preferred_language NOT NULL, accepted_at INTEGER NOT NULL, UNIQUE(disclosure_id, version))` — snapshot columns drop the `_at_accept` suffix. *As built (gap)*: there is no `user_id` column, so acceptance is per device database rather than per user (two accounts on one device share it).
+
+### 2.8 Other on-device tables (as built, 2026-10-17)
+
+Owned per `contracts/module-package-boundaries.md` §On-device table ownership. All PHI tables except where noted.
+
+| Table | Owner | Added | Notes |
+|---|---|---|---|
+| `care_provider`, `care_provider_file` | `profile` | 2026-09-23 | Patient's care team + attachments (`kind` = `file` vault path / `link` URL); `updated_at` / `deleted_at` sync columns 2026-09-24. Cloud-mirrored per spec 003. |
+| `sync_outbox`, `sync_cursor` | `core` (`sync/`) | 2026-09-24 | Durable push queue (JSON copies of PHI rows, user-scoped) + per-entity pull cursor; wiped with the rows they describe. |
+| `health_record` | `records` | 2026-07-12 | Health-record vault index (type, title, tags, source, file path/type, pages, `taken_at`); bytes in the app documents dir. `health_profile_id` 2026-07-23. |
+| `prescription` | `prescriptions` | 2026-09-01 | Patient-entered prescription: clinician, `items` JSON `[{name, dose}]`, pharmacy `reference`, validity, optional attachment. |
+| `check_in`, `check_in_symptom`, `check_in_pain_region` | `self_report` | 2026-07-24 | Mood / pain / vitals check-in partitioned by `health_profile_id`; symptoms and body-map regions (`region_id`, `tissue_id`) as child rows. |
+| `appointment` | — | 2026-09-01 | Created by the schema; no data source reads or writes it yet. |
+| `cache_entry` | `core` (`cache/`) | 2026-09-13 | **Non-PHI** re-fetchable cache; never in backups. |
+| `map_pack_download`, `map_pack_name` | `core` | 2026-09-14 | **Non-PHI** offline map-pack state; never in backups. |
 
 ---
 
@@ -439,7 +531,7 @@ Correction events come later via the `parent_event_id` link.
 | National-ID (optional): EG 14-digit + governorate / gender extraction / SA Luhn 10 / AE `784-YYYY-NNNNNNN-C` checksum / default open | FR-211, FR-213 | Drift validator |
 | Country code: ISO 3166-1 alpha-2; must NOT be in `denied_country_blocklist` at signup | FR-005, FR-202 | Edge Function `geofence-check` |
 | Preferred language: valid BCP 47; first-class `ar-EG` / `ar-SA` / `ar-AE` / `en`; others fall back to `en` | FR-205, FR-207 | Client + Translation Catalog gate |
-| QR token TTL: one of 3600 / 21600 / 86400 / 604800 seconds | FR-017 | DB CHECK + mint Edge Function |
+| QR token TTL: one of 3600 / 21600 / 86400 / 604800 seconds (*Changed 2026-09-14*: also `0` = permanent) | FR-017 | DB CHECK + mint Edge Function |
 | QR token: bound to originating `user_id` | FR-034 | Mint Edge Function + resolve query |
 | Dose event: append-only | FR-022 | SQLite trigger + drift DAO restriction |
 | Numeric input: accept Latin + Eastern-Arabic-Indic; normalize to Latin at save | FR-213, SC-209 | Client form layer |
@@ -456,9 +548,9 @@ Per `contracts/module-package-boundaries.md`, every PHI-touching Flutter module 
 | Owner module | Bounded context | Aggregate root | Internal entities | Drift tables owned | Domain events emitted on mutation |
 |---|---|---|---|---|---|
 | `profile` | Personal Health (**Core**) | `HealthProfile` | `Allergy`, `ChronicCondition`, `EmergencyContact` | `health_profile`, `allergy`, `chronic_condition`, `emergency_contact` | `HealthProfileUpdated` |
-| `medications` | Personal Health (**Core**) | `Medication` | append-only `DoseEvent` | `medication`, `medication_dose_event` | `MedicationAdded`, `DoseTaken`, `DoseSkipped`, `DoseSnoozed`, `DoseMissed`, `DoseCorrected` |
+| `medications` | Personal Health (**Core**) | `Medication` | append-only `DoseEvent` | `medication`, `medication_dose_event` (*as built: `medications`, `dose_events`*) | `MedicationAdded`, `DoseTaken`, `DoseSkipped`, `DoseSnoozed`, `DoseMissed`, `DoseCorrected` |
 | `disclosure` | Identity & Access | `DisclosureAcceptance` | — | `disclosure_acceptance` | `DisclosureAccepted` |
-| `emergency_card` | Personal Health (**Core**) | `EmergencyCardSnapshot` + `EmergencyQrToken` | — | `emergency_qr_local_snapshot` (on-device); cloud `emergency_qr_token` accessed via cross-plane adapter | `EmergencyQrTokenMinted`, `EmergencyQrTokenRevoked` |
+| `emergency_card` | Personal Health (**Core**) | `EmergencyCardSnapshot` + `EmergencyQrToken` | — | `emergency_qr_local_snapshot` (on-device; *not built as of 2026-10-17* — token `{jti, key, profile_etag}` is held in the platform keystore); cloud `emergency_qr_token` accessed via cross-plane adapter | `EmergencyQrTokenMinted`, `EmergencyQrTokenRevoked` |
 | `auth` | Identity & Access | `AuthSession` | — | (cloud `user_identities` + `account_lockout` via `Balsm.Modules.Auth` — .NET API since the 2026-06-17 pivot) | `UserSignedUp`, `UserSignedIn`, `UserSignedOut`, `LockoutTriggered` |
 | `sessions` | Identity & Access | `ActiveSession` | — | (cloud `active_session`) | `SessionRevoked` |
 | `account` | Identity & Access | (no aggregate — value-object only on `CountryCode`, `Bcp47Tag`) | — | (cloud `user_account.country_code` + `preferred_language` only) | `CountryChanged`, `LanguageChanged` |
@@ -466,6 +558,8 @@ Per `contracts/module-package-boundaries.md`, every PHI-touching Flutter module 
 | `geofence_block` | Identity & Access | (read-only) | — | (cloud `denied_country_blocklist`) | `BlockedSignupAttempted` |
 
 > The former `home` module (orchestration-only, no aggregate, no tables) was folded into `app/` (app-shell) on 2026-07-11 — cross-module event consumption is composition-root wiring, not a context.
+
+> *As built (2026-10-17)*: three more modules own on-device tables — `records` (Personal Health: `health_record`), `prescriptions` (Prescriptions: `prescription`) and `self_report` (Personal Health: `check_in*`); `profile` also owns `care_provider*`. See §2.8 and `contracts/module-package-boundaries.md`.
 
 **Invariants enforced inside aggregates** (not in DB):
 

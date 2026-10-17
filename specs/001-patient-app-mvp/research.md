@@ -4,15 +4,17 @@
 
 Each section follows: **Decision** · **Rationale** · **Alternatives considered**.
 
+> **Updated 2026-10-17**: decisions taken after this research are recorded in the [As-built addendum (2026-10-17)](#as-built-addendum-2026-10-17) at the end. Original sections are kept as history; headings marked *superseded* point to the addendum entry that replaces them.
+
 ---
 
-## 1. Crash + breadcrumb reporting — Sentry self-hosted
+## 1. Crash + breadcrumb reporting — Sentry self-hosted *(superseded in part — see As-built addendum A12)*
 
 - **Decision**: Sentry self-hosted on a Balsm-operated VM (Hetzner Frankfurt, AGPL-compatible deployment). Flutter SDK `sentry_flutter ^9.0`. `beforeSend` callback scrubs every field NOT on the allowlist defined in `contracts/crash-allowlist.json`. Sentry release name = `balsm@<version>+<build>-<flavor>`, environment = flavor name (T035q).
 - **Rationale**: Self-hosted Sentry satisfies Principle XII (no SaaS dependency that creates a non-OSS lock-in). AGPL compatibility verified via Sentry's BSL→FSL→Apache-2.0 history (their SDK is Apache-2.0, self-hosted server is FSL with 2-year clock to Apache — compatible with AGPL consumer per FSL §3.2).
 - **Alternatives considered**: Sentry SaaS (rejected — non-MENA data residency + cost), Bugsnag (rejected — Sentry has better Flutter native crash mapping), GlitchTip (open-source Sentry-compatible — kept as fallback, parallel deployment with same SDK config).
 
-## 2. Authentication — 3-channel passwordless
+## 2. Authentication — 3-channel passwordless *(superseded in part — see As-built addendum A2–A6)*
 
 - **Decision**: Email OTP + Google + Apple. No phone OTP, no passwords. OTP code = 6 digits, 10-min expiry, 3 requests / 10-min per email. Apple `hide-my-email` accepted.
 - **Rationale**: Removes the largest password-DB attack surface; aligns with consumer health-app convention (Apple Health, MyChart, Babylon); SMS OTP costs (Twilio per-msg in MENA) outweigh email; phone-number-as-identity creates SIM-swap risk.
@@ -26,13 +28,13 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Implementation hooks**: T001 (Supabase config.toml custom SMTP); new template tasks under `supabase/templates/auth-otp/`; CI render-validation step.
 - **DPA/filings**: privacy notice sub-processor list, Apple/Google data-safety email-collection field, UAE/KSA/EG DPA registers.
 
-## 3. On-device PHI store — drift + SQLCipher
+## 3. On-device PHI store — drift + SQLCipher *(superseded in part — see As-built addendum A8)*
 
 - **Decision**: drift 2.29 over `sqlite3_flutter_libs` + `sqlcipher_flutter_libs`. WAL mode. Encryption key = `Argon2id(authToken || deviceSecret)` stored via `flutter_secure_storage`. UUID v7 PKs for all PHI tables (RFC 9562 — time-sortable, P002 cloud-sync-merge friendly).
 - **Rationale**: drift gives compile-time-safe SQL + reactive streams (good Riverpod fit). SQLCipher AES-256 at-rest meets Principle II. WAL improves write throughput for medication dose-event ingest.
 - **Alternatives considered**: Isar (rejected: closed schema migrations + smaller security audit corpus), Hive (rejected: no SQL, schema-less limits future SNOMED enrichment), ObjectBox (rejected: commercial-license uncertainty).
 
-## 4. Cloud non-PHI store — Supabase Postgres
+## 4. Cloud non-PHI store — Supabase Postgres *(superseded — see §26–§33 and As-built addendum A1)*
 
 - **Decision**: Supabase Postgres, EU-resident (Frankfurt) project by default; UAE-resident project for FR-049 UAE rows (residency at signup, not migrated post — see §6 / Q3). RLS policies per `contracts/supabase-rls.sql`. 20 Edge Functions for service-role operations.
 - **Rationale**: First-party Auth + RLS + Edge Functions reduces moving parts vs DIY Postgres + Kratos + Functions; Supabase open-source self-host fallback if Principle XII requires (and prevents lock-in).
@@ -44,7 +46,7 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Rationale**: Server holds ciphertext + revocation state but never the key — privacy-by-architecture. Ed25519 signature proves Balsm-issued. AES-256-GCM authenticated encryption prevents ciphertext-tamper. Token revocation = DB row update; resolve checks `revoked_at IS NULL AND expires_at > now()`.
 - **Alternatives considered**: JWT with embedded key (rejected: server-side key exposure), QR with full plaintext PHI (rejected: rescuer can save URL = persistent PHI exposure beyond TTL), Lit Protocol decentralized key shares (rejected: P002+ complexity).
 
-## 6. Cloud DOB encryption — pgcrypto pgp_sym (Path-ii)
+## 6. Cloud DOB encryption — pgcrypto pgp_sym (Path-ii) *(superseded — see §30 and As-built addendum A1)*
 
 - **Decision**: `user_account.date_of_birth_ciphertext bytea`. Encrypted via `pgp_sym_encrypt(date::text, current_setting('app.dob_key'))`. Edge Function `set-dob` writes; Edge Function `get-self` decrypts on demand. Direct SELECT from client returns ciphertext bytes only — client never holds the key. Audit log on every decrypt (`user_account_audit_log`).
 - **Rationale**: Required by 2026-06-15 Path-ii decision (full DOB needed for age gate + medication dose calculation accuracy). Field-level encryption keeps DBA queries readable but DOB-blind. Audit log + KMS rotation (Supabase secret, annual rotation) satisfies "encryption + access trace" expectation.
@@ -57,7 +59,7 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Compliance risk**: ⚠ Diverges from FR-049 literal reading. UAE Federal Law 2/2019 + UAE Health Data Office 2024-Q3 guidance treats encrypted PHI as PHI. EG-signed-up user relocating to UAE retains EU-resident encrypted DOB. **Risk register entry RR-001 required** at `docs/compliance-risks.md`.
 - **Mitigations**: (i) country picker copy: signup-country is durable residency, (ii) soft warning if device-locale=AE and user picks non-AE, (iii) privacy notice + app-store data-safety filing discloses gap, (iv) revisit in P002.
 
-## 7. Multi-device PHI restore (Q1)
+## 7. Multi-device PHI restore (Q1) *(superseded in part — see As-built addendum A16)*
 
 - **Decision**: **User-owned encrypted backup** via iCloud Drive (iOS) + Google Drive (Android). Drift database exported as encrypted blob. Encryption key derived from `Argon2id(otp_token || device_secret)`. Blob uploaded to:
   - iOS: iCloud Drive document container `iCloud.health.balsm.app` path `Documents/balsm/backup.blob.aes` via `cloud_kit` package
@@ -86,27 +88,27 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Implementation**: T166 lockout screen wires mailto + status link. New task: Flutter Web `/status` public route + cron-checked status feed updater (Edge Function `status-cron`). AASA + assetlinks deeplink allowlist extended.
 - **Filings**: support email + status page disclosed in privacy notice.
 
-## 10. Build flavors + multi-server selector
+## 10. Build flavors + multi-server selector *(superseded in part — see As-built addendum A11)*
 
 - **Decision**: 3 Flutter flavors (dev / staging / prod) with isolated bundle IDs, app icons, Supabase URLs, Sentry DSNs. Dev flavor exposes a runtime `ServerSelectorScreen` to switch between `kServerPresets = [Local, Staging, Prod, custom]` at runtime — persisted via `flutter_secure_storage` key `balsm.active_server_preset`. Staging + prod flavors lock to their respective backends; selector class is barrel-export-guarded so the symbol does not exist in non-dev compiled output (compile-time guarantee, not runtime check).
 - **Rationale**: Real apps need flavor isolation (Android `applicationIdSuffix`, iOS xcconfig + scheme per flavor). Multi-server selector accelerates QA — switch Local↔Staging without rebuild. Compile-time exclusion prevents accidental ship of dev tooling.
 - **Alternatives considered**: Single build with runtime env var (rejected: prod build accidentally points to staging on misconfigured device — happens), in-app debug overlay always-present (rejected: leaks in production), feature flag (rejected: more moving parts than flavor isolation).
 - **Implementation**: T035c-T035t (18 new tasks under tasks.md §1.5).
 
-## 11. Deeplinking — Universal Links + App Links + Flutter Web
+## 11. Deeplinking — Universal Links + App Links + Flutter Web *(superseded in part — see As-built addendum A14, A18)*
 
 - **Decision**: iOS Universal Links via `Runner.entitlements applinks:{BASE_URL}`. Android App Links via `intent-filter android:autoVerify="true"` paths `/emergency/*` + `/account/delete`. AASA file at `app/web/.well-known/apple-app-site-association`, assetlinks.json at `app/web/.well-known/assetlinks.json` with SHA-256 fingerprints filled by CI from release signing cert. `app_links ^6.3` package handles both platforms + Flutter Web. Fragment key (`#k=...`) for emergency QR never sent to server (URL fragment client-only).
 - **Rationale**: Per UI_DESIGN.md §1.2 deeplink mandate + 2026-06-16 Flutter-Web-replaces-Next.js decision. Universal/App Links give native handoff when app installed, Flutter Web fallback when not.
 - **Alternatives considered**: Custom URL scheme `balsm://` (rejected: phishable, no auto-handoff), Branch.io / Firebase Dynamic Links (rejected: SaaS dependency + Firebase Dynamic Links sunsetting).
 
-## 12. Localization + RTL
+## 12. Localization + RTL *(superseded in part — see As-built addendum A17)*
 
 - **Decision**: 4 first-class locales: `en`, `ar-EG`, `ar-SA`, `ar-AE`. Default-class (any other locale) falls back to `en`. RTL applied via `Directionality` from `Bcp47Tag.isRtl`. Arabic-Indic numeral input auto-normalized to Western at form submission (FR-213). Tabular figures in mono font for prices/timers/OTP/dates to prevent layout shift on locale switch.
 - **Rationale**: Audience is primarily Arabic-speaking in EG/SA/AE; RTL must be native (not bolted on). 98% completeness gate prevents shipping with placeholder English fragments visible to ar-* users.
 - **Alternatives considered**: Single `ar` locale (rejected: dialect variants matter — SA users complain about EG phrasing), full Hijri calendar (rejected per 2026-06-15 directive — Gregorian-only in P001).
 - **Implementation**: `core/assets/i18n/{locale}.json` bundles. `CountryRegistry` maps country → first-class language + supervisory authority + phone format + national-ID validator. CI checks ≥98% completeness per locale.
 
-## 13. DDD + melos monorepo
+## 13. DDD + melos monorepo *(superseded in part — see As-built addendum A10)*
 
 - **Decision**: 12 Dart packages — `core` shared kernel + `balsm_boundary_lint` (custom_lint rules) + 10 bounded-context modules + runnable `app`. Per `contracts/module-package-boundaries.md`. Cross-module reads via published read-side repository interfaces. Domain events on `core` event bus drive cross-module reactions. Aggregates never leak.
 - **Rationale**: Principle IV (Modular Monolith with DDD). 6 custom_lint rules enforce boundary contracts at compile-time. Per-package test runs accelerate CI matrix (melos parallel `flutter test`).
@@ -118,7 +120,7 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Rationale**: WidgetKit + Quick Settings are the only true lock-screen surface; Flutter widgets don't render to lock screen. Per-platform native extensions are the platform contract.
 - **Alternatives considered**: Notification-only emergency surface (rejected: doesn't replace the "press button on locked phone, see card" promise), web-only public page (rejected: needs network at emergency time — wrong product).
 
-## 15. Public routes (Flutter Web)
+## 15. Public routes (Flutter Web) *(superseded in part — see As-built addendum A14)*
 
 - **Decision**: 3 public routes served by Flutter Web (replacing previously-planned Next.js `balsm-web`):
   - `/emergency/{token}` — emergency QR resolver, no-auth, AES-decrypt via URL fragment key
@@ -138,13 +140,13 @@ Each section follows: **Decision** · **Rationale** · **Alternatives considered
 - **Rationale**: Store-policy + PDPL requires user-initiated deletion; 7-day grace = user-protection; 14-day cap prevents indefinite-extension attack from grace-clock pause during repeat lockouts.
 - **Alternatives considered**: Immediate hard-delete (rejected: too easy to nuke account during emotional moment), 30-day grace (rejected: too long — user feels limbo), revocable indefinitely (rejected: PDPL "must complete" timer mandate).
 
-## 17. Sentry — flavor-aware DSN + crash allowlist (extends §1)
+## 17. Sentry — flavor-aware DSN + crash allowlist (extends §1) *(superseded in part — see As-built addendum A11, A12)*
 
 - **Decision** (T035q): Sentry DSN read from `FlavorConfig.current.sentryDsn`. Dev flavor → null → no `SentryFlutter.init` call → log to stdout instead. Staging + prod flavors → respective DSNs from `env/<flavor>.json` via `--dart-define-from-file`. Release name `balsm@<version>+<build>-<flavor>`, environment = flavor name. `beforeSend` callback scrubs every non-allowlisted field per `contracts/crash-allowlist.json`.
 - **Rationale**: Local dev shouldn't pollute Sentry. Flavor-isolated DSN prevents staging traffic from cluttering prod Sentry project's quota.
 - **Implementation**: Extends T057 with flavor-aware init.
 
-## 18. DDD bounded contexts — packages list
+## 18. DDD bounded contexts — packages list *(superseded in part — see As-built addendum A10)*
 
 (For reference — see `contracts/module-package-boundaries.md` for authoritative rules.)
 
@@ -192,7 +194,7 @@ Q1-Q5 from `data-model.md §5b · Session 2026-06-16`. Decisions folded above (s
 - **Alternatives considered**: Self-attest checkbox only (insufficient evidence for stores), DOB without validation (fails PDPL minor protection), hard-block with full parental-consent (out of scope for P001), defer entirely (compliance + store-rejection risk).
 - **Implementation hooks**: `auth-gate` Edge Function reads DOB during signup intake and computes age at signup time; `age-gate-check` Edge Function validates on age-gated ops (emergency-card mint, medication add, deletion intake) failing closed on mismatch; new client screen `auth_under_eighteen_screen.dart` + new use case `age_gate_use_case.dart`.
 
-## 21. OTP-bombing defense + reCAPTCHA Enterprise (Q2 2026-06-17)
+## 21. OTP-bombing defense + reCAPTCHA Enterprise (Q2 2026-06-17) *(superseded in part — see As-built addendum A19)*
 
 - **Decision**: Layered throttle with defense in depth:
   1. **Per-email**: 3 OTP requests per rolling 10-minute window (existing FR-045)
@@ -226,7 +228,7 @@ Q1-Q5 from `data-model.md §5b · Session 2026-06-16`. Decisions folded above (s
 - **Compliance note**: Support-mediated recovery is a manual process; staff handling MUST follow PDPL data-minimization (verify identity, then act, then forget the verification claims). Operational runbook for support team is in `docs/runbooks/account-recovery.md` (TODO). Not a compliance gap — informational entry in `docs/compliance-risks.md` (when created).
 - **Implementation hooks**: New client screens — `auth_recovery_explainer_screen.dart` (linked from lockout/404 footer) and `auth_recovery_claim_screen.dart` (entered via deep link from support email); new Edge Function `account-recover-claim/index.ts` (validates support-issued token, re-keys DOB ciphertext, returns auth session); new use case `recovery_claim_use_case.dart`; operational runbook for support staff covering verification floor + audit-log requirements.
 
-## 25. Sub-processor list — updated 2026-06-17
+## 25. Sub-processor list — updated 2026-06-17 *(superseded in part — see As-built addendum A19)*
 
 After 2 clarification sessions, the full sub-processor list for Apple/Google data-safety filings + DPAs + privacy notice:
 
@@ -247,7 +249,7 @@ After 2 clarification sessions, the full sub-processor list for Apple/Google dat
 
 > **Scope**: Sections §26–§33 document all decisions from the user instruction "use .net instead of supabase" applied to the P001 plan. The data-model schema is unchanged; access patterns change (EF Core + application-layer auth replaces Supabase Auth + RLS + Edge Functions). No FR or SC changes — only implementation approach changes.
 
-## 26. Auth — ASP.NET Core custom JWT replaces Supabase Auth
+## 26. Auth — ASP.NET Core custom JWT replaces Supabase Auth *(superseded in part — see As-built addendum A2–A6)*
 
 - **Decision**: Custom JWT auth in `Balsm.Infrastructure.Auth`. Email OTP: generate 6-digit code, store HMAC-SHA256 hash + expiry in `otp_attempts` table, verify via `/auth/otp/verify`. Google Sign-In: validate Google ID token JWT signature against Google JWKS (`accounts.google.com/.well-known/openid-configuration`) — `Google.Apis.Auth ^1.68`. Apple Sign-In: validate Apple ID token against Apple JWKS (`appleid.apple.com/auth/keys`) + verify `iss`, `aud`, `exp`, `nonce` claims — manual JWKS fetch with BouncyCastle or `Microsoft.IdentityModel.Tokens`. On success: issue Balsm JWT (HS256, 15-min access token + 30-day refresh token stored in `user_refresh_token` table). Apple `hide-my-email` relay addresses accepted as-is (no canonicalization).
 - **Rationale**: Supabase Auth is removed per user directive. ASP.NET Core has mature OIDC/JWT primitives. Custom implementation avoids vendor lock-in, aligns with Constitution §Technology Stack, enables local-offline mode where the Supervisor module issues local JWTs from cached credential store (Principle V).
@@ -319,14 +321,14 @@ The 20 Supabase Edge Functions map to .NET endpoints/services:
 | `status-cron` | `StatusHealthJob` (IHostedService, writes status JSON to blob/static host) |
 | `apple-revoke` | `AppleRevokeService` called from `DeletionController.Intake` |
 
-## 32. Flutter client — dio replaces supabase_flutter
+## 32. Flutter client — dio replaces supabase_flutter *(superseded in part — see As-built addendum A10)*
 
 - **Decision**: Remove `supabase_flutter` from all Flutter packages. Replace with `BalsmApiClient` in `core/lib/src/infrastructure/http/`. Built on `dio ^5.x`. Auth interceptor attaches `Authorization: Bearer <access_token>`, auto-refreshes via `POST /auth/refresh` when 401 received, retries once. `flutter_secure_storage` stores access token + refresh token + device_id (unchanged role, different origin).
 - **Impact**: `core` package now owns the HTTP client. All 10 module packages import `core` only (no direct `supabase_flutter` import). Module packages call their domain use cases which call domain repository interfaces whose implementations use `BalsmApiClient`.
 - **Auth OIDC on client**: Google: `google_sign_in ^6.x` (unchanged); Apple: `sign_in_with_apple ^6.x` (unchanged). Both return ID tokens which the client sends to `.NET /auth/google` or `.NET /auth/apple`; the server validates and issues Balsm JWT.
 - **Realtime**: Supabase Realtime not used in P001 — no replacement needed. P002 session-revocation push can use `web_socket_channel` or server-sent events if needed.
 
-## 33. Sub-processor update — Supabase removed
+## 33. Sub-processor update — Supabase removed *(superseded in part — see As-built addendum A1, A19)*
 
 - **Removed**: Supabase removed from sub-processor list. No Supabase DPA required.
 - **Added in its place**: PostgreSQL-as-a-service provider (e.g., Hetzner Managed DB or Neon) — TBD at deployment phase; DPA required before TestFlight.
@@ -340,3 +342,103 @@ The 20 Supabase Edge Functions map to .NET endpoints/services:
 | Google Drive | Android backup blob | Google API ToS |
 | Google reCAPTCHA Enterprise | OTP-bombing defense | DPA pending |
 | PostgreSQL host (TBD) | Cloud DB | DPA pending at deployment |
+
+---
+
+# As-built addendum (2026-10-17)
+
+> **Scope**: decisions made after the original research (2026-06-16/17), as implemented on `balsm_app` `feature/mvp` and `Balsm-API-DotNet` `feature/phase-01/mvp`. Each entry: date · what was decided · source (commit hash in the named repo, or doc path). Nothing above is rewritten; superseded headings point here. Commit hashes are short hashes on those branches.
+
+### A1. Backend — .NET 10, no Supabase; SQLite locally, PostgreSQL in cloud
+
+- **2026-06-17 (confirmed as built)**: no Supabase anywhere (no Auth, RLS, Edge Functions, Studio or SDK). Backend is Balsm-API-DotNet, a .NET 10 modular monolith (`src/Balsm.API` host + modules under `src/Modules/` — 15 directories today incl. `CareTeam`; the README/AGENTS.md list of 14 predates it), SDK **10.0.101** pinned in `global.json` (`rollForward: latestFeature`).
+- Database: `Database:Provider` (+ `CloudDatabase:Provider`) is **SQLite by default** (`DeploymentMode=Standalone`, local dev); **PostgreSQL** in `DeploymentMode=Cloud`. Deployed environments run **PostgreSQL 16** (`postgres:16-alpine`) in the same docker-compose stack as the API. This replaces §33's "PostgreSQL host (TBD — Hetzner Managed DB or Neon)".
+- EF Core migrations per module, **applied automatically at startup** by `MigrationRunner` (readiness gate held until done; an unreachable DB aborts startup).
+- Sources: `Balsm-API-DotNet/README.md`, `global.json`, `docker-compose.yml`, `src/Balsm.Infrastructure/Lifecycle/MigrationRunner.cs`, `src/Balsm.API/appsettings*.json`; `Balsm-Core/agents/rules/AGENTS.md` (P001 architecture notes).
+
+### A2. Passwords added (reverses §2 / §26 "no passwords")
+
+- **2026-07-19**: email + password auth — set, sign-in, reset. Source: Balsm-API-DotNet `28f7d35`.
+- **2026-07-18**: real OTP challenge persisted on request and verified on verify; configurable fixed dev code `Otp:DevCode` (fenced on 2026-09-25: Development hosts, or staging + `Otp:DevCodeEmails` domains only, never production — `2208972`, `6653bdf`). Sources: Balsm-API-DotNet `e91c5b4`, `2c6f962`, `src/Balsm.Infrastructure/Auth/DevOtpCodePolicy.cs`.
+
+### A3. Real OTP email (Resend) + magic sign-in link
+
+- **2026-07-30**: codes are emailed through Resend; the email also carries a single-use magic sign-in link (`/auth/link?t=…`, 302 to the app, Flutter-web fallback). Sources: Balsm-API-DotNet `6e4a666`, `848fdd5`; balsm_app `8a187ec`; `balsm_app/docs/deep-links.md`.
+
+### A4. Email-OTP login removed
+
+- **2026-08-02**: to conserve the Resend quota, codes are sent only for registration (`register`) and password reset (`reset`); returning users sign in with password (or Google/Apple). Sources: balsm_app `03721c2` + `balsm_app/docs/superpowers/specs/2026-08-02-otp-login-removal.md`; Balsm-API-DotNet `c208c25`.
+
+### A5. One email entry for everyone; code purposes `continue` / `reset` / `delete`; language
+
+- **2026-09-25**: a single auth entry replaces separate sign-up / sign-in doors: email + password → Continue; if sign-in is refused (no account, no password, or wrong password — the API answers one uniform failure so account existence never leaks) the app offers to send a code. Purpose `register` replaced by **`continue`**, which sends a code whether or not an account exists; verify signs the owner in or creates the account. Lockout and connection errors never fall through to a code. After verify, a new account keeps the typed password; an existing account is asked once before it is replaced. Registration ends at OTP; profile completes later (2026-09-15, balsm_app `45fc414`). Sources: Balsm-API-DotNet `c88034d`; balsm_app `4e675e4`, `b397d9e`.
+- **2026-10-12**: account deletion requests its own **`delete`**-purpose code (no email for unknown addresses); every code request carries the app's **language**; the email wording is branded per purpose and the link carries its purpose (a deletion link opens the delete screen on its confirmation step). Wire values: `continue`, `reset`, `delete`. Sources: balsm_app `535f6c6`, `packages/balsm_api/lib/src/auth/requests.dart`, `CHANGELOG.md` 0.1.0; Balsm-API-DotNet `1d30e10`.
+- The current auth UI is `app/lib/balsm_app/screens/auth_flow.dart`.
+
+### A6. Google / Apple sign-in shipped disabled
+
+- **2026-09-10**: Apple/Google sign-in implemented but **off behind a flag** — app define `SOCIAL_SIGN_IN_ENABLED`, API `SocialSignIn:Enabled`; the 0.1.0 env template keeps it off. Sources: balsm_app `9cb8496`, `CHANGELOG.md` 0.1.0, `docs/social-sign-in-setup.md`.
+
+### A7. Offline (device-only) account
+
+- **2026-09-30 design, merged 2026-10-01**: an account can be created with no network — on-device UUIDv7 id, `AccountMode.deviceOnly`, password is an app-lock only (Argon2id m=19456 t=2 p=1, lockout schedule); the API interceptor refuses non-bootstrap requests locally and surfaces them as offline. "Go online" verifies an email code with the device's account id (server adopts the client-proposed id when free) and offers merge-or-discard if the email already has an account. Device-only data may sync only to iCloud/Drive, which are "Coming soon" (A16). Sources: `balsm_app/docs/offline-account.md`, `balsm_app/docs/superpowers/specs/2026-09-30-offline-account-design.md`; balsm_app `9f03f58` … `c7f1cee`; Balsm-API-DotNet `c1d6be9`.
+
+### A8. On-device DB key and SQLCipher packaging (supersedes §3 key derivation)
+
+- **2026-09-30 / 2026-10-01**: the DB key is **32 random bytes** (`Random.secure()`), stored in secure storage as `balsm.db.key.v2` and applied with `PRAGMA key`; opening refuses a database without `cipher_version` (never stores plaintext). Not `Argon2id(authToken || deviceSecret)`. SQLCipher comes from `package:sqlite3`'s build hook (`source: sqlcipher` in `app/pubspec.yaml`) on every platform; `sqlcipher_flutter_libs` / `sqlite3_flutter_libs` were removed. Before this fix the iOS DB was not actually encrypted (pre-launch; no migration). drift stays at ^2.29. Sources: balsm_app `a10e005`, `21d845f`; `balsm_app/docs/offline-account.md` ("On-device DB encryption").
+
+### A9. Toolchain versions
+
+- **Flutter 3.47.4** pinned via **fvm** in `.fvmrc` (bumped from 3.41.9 on **2026-09-14**, balsm_app `89c47d5`; fvm replaced puro on **2026-08-01**, `d422256`). Bundled **Dart 3.13.x**. iOS plugins via Swift Package Manager (CocoaPods only for the remainder). melos 7 over a pub workspace (`fvm dart pub get` resolves it). .NET SDK: see A1. Sources: `balsm_app/.fvmrc`, `balsm_app/README.md`, `balsm_app/melos.yaml`.
+
+### A10. Monorepo layout — `modules/`, `balsm_api`, 16 packages (supersedes §13 / §18 / §32 location)
+
+- **2026-07-02**: new `packages/balsm_api` — the only path from Flutter to the API: per-area abstract interfaces (`AuthApi`, `SessionsApi`, …) + Dio implementations + hand-written DTOs, wired through core providers; raw `dio` never appears in feature modules (replaces §32's `BalsmApiClient` in `core/…/http/`). Sources: balsm_app `256e6f2`, `docs/superpowers/specs/2026-07-02-balsm-api-package-design.md`.
+- **2026-07-05**: feature packages moved to `modules/` (balsm_app `0d8039e`); `packages/` holds only `core`, `balsm_api`, `balsm_boundary_lint`. 12 modules: account, auth, deletion, disclosure, emergency_card, geofence_block, medications, prescriptions, profile, records, self_report, sessions (no `home` module — home lives in the app shell). Total 16 packages incl. `app`. Modules may import `core` and `balsm_api` only. Sources: `balsm_app/README.md`, `balsm_app/docs/architecture.md`, `Balsm-Core/agents/rules/AGENTS.md`.
+
+### A11. Build flavors = brand × environment; `bin/balsm` CLI; Dev Config (supersedes §10 / §17 config mechanics)
+
+- **2026-07-19**: entrypoint per brand `app/lib/brands/<brand>/main_<brand>.dart` (brand `balsm`; Android flavor / iOS scheme `balsm`), environment `dev | staging | prod` from `--dart-define-from-file=env/<brand>/<env>.json` plus the git-ignored `env/shared.json` (`ENVS` server presets, `SENTRY_DSN`, `POSTHOG_API_KEY`, `POSTHOG_HOST`, social-sign-in ids). Wiring lives only in `tool/build.dart` (wrapper `bin/balsm`). No Supabase URLs; an empty `SENTRY_DSN` disables Sentry. Sources: balsm_app `4d23c26`, `3f10cac`, `37d8f28` (2026-09-13 `shared.example.json`), `app/env/README.md`, `docs/balsm-cli.md`.
+- Server switching (`ServerSelectorScreen`, persisted as `balsm.active_server_preset`) is in **Dev Config**, opened by a shake in every flavor (read-only in prod) and from a welcome-screen pill / Profile row in dev + staging only. Debug builds with a loopback preset locate the dev API on the LAN at runtime. Sources: `app/lib/balsm_app/dev/shake_to_dev_config.dart`, `app/env/README.md`.
+- **2026-10-12**: `HOST_SUFFIX` in `env/<brand>/<env>.json` names an environment's hosts (`stg` → `app-stg` / `api-stg.balsm.health`). Sources: balsm_app `39e6642`, `60ce5e0`; Balsm-API-DotNet `a0fce4a`; `balsm_app/docs/app-update.md`.
+- Note: `Balsm-Core/agents/rules/AGENTS.md` still describes `main_<flavor>.dart` + `env/<flavor>.json` + `API_BASE_URL`; the code uses the scheme above.
+
+### A12. Telemetry — Sentry (SaaS, EU) + PostHog EU behind one scrubbed facade (supersedes §1 hosting)
+
+- **2026-07-03**: provider-agnostic `AnalyticsLogger` facade in `packages/core/lib/src/telemetry/`; every outbound map scrubbed deny-by-default against `kTelemetryAllowlist` (URL values reduced to route templates — no query/fragment, so QR keys and magic-link tokens never leave); event names / log messages compile-time constants. Source: balsm_app `ecea431`, `docs/superpowers/specs/2026-07-03-telemetry-analytics-logger-design.md`.
+- **Sentry is the hosted service in its EU (`de`) region on an existing subscription, not self-hosted on Hetzner** (`sentry_flutter ^9.0` app; Sentry .NET in the API). One project per app, separated by `environment`; crash reports tagged `flavor` + `brand` (0.1.0). Sources: `Balsm-API-DotNet/docs/ops/hosting-services.md` (row 6, "existing premium SaaS subscription"), API Sentry config (`appsettings*.json`, DSN not reproduced), `balsm_app/CHANGELOG.md` 0.1.0. ⚠ `AGENTS.md` still says "self-hosted Sentry".
+- **2026-09-30**: **PostHog EU Cloud** (`https://eu.i.posthog.com`, overridable via `POSTHOG_HOST`) for product analytics — opt-out (patient switch in Profile → Privacy & data; covers PostHog only, not Sentry), mobile only (no analytics on web), session replay permanently off, `logError` sends only the exception type. Sources: balsm_app `a2d64bc`, `docs/superpowers/specs/2026-09-30-posthog-product-analytics.md`.
+
+### A13. Feature flags via PostHog
+
+- **2026-10-11**: one flag interface; resolution = Dev Config override (dev/staging only) → sources (PostHog, then the build's `FEATURE_FLAGS` define; last values cached for offline launches) → in-code fallback. Never blocks on the network. Flags: `sync` + per-type `sync_*` (all off by default; only care-team has a sync engine) and `beta_banner` (on). Sources: balsm_app `189c9a4`, `docs/feature-flags.md`.
+
+### A14. Web = the full signed-in app (supersedes §15 "3 public routes")
+
+- **2026-10-10**: the Flutter web build is the whole signed-in app, not only public pages. Each browser is its own device: SQLite3 Multiple Ciphers (WASM) in IndexedDB, secrets AES-GCM-wrapped under a non-extractable WebCrypto key, one tab at a time; contacts import and offline map packs hidden; no analytics. Source: balsm_app `13eb166`, `docs/web-app.md`.
+- Public paths as built: `/t/{jti}#k={key}` (profile/emergency QR; `/emergency/{jti}` kept as alias), `/delete-account`, `/delete-account-cancel`, `/auth/link?t=…`. Source: `balsm_app/docs/deep-links.md`, `app/lib/balsm_app/deep_links.dart`.
+
+### A15. App update check and forced update
+
+- **2026-10-10**: each installed app reads `<brand host>/version/<brand>.json` (Worker-proxied from the repo, bundled fallback). Manifest supports per-platform `force`, a `min` floor, `withdrawn` (rollback lifts a forced update), localized notes; forced = non-dismissible "Required update" sheet opening the store. Source: balsm_app `f348609`, `docs/app-update.md`, `CHANGELOG.md` 0.1.0.
+
+### A16. Backup — what actually ships (supersedes §7 implementation)
+
+- **iCloud**: `ICloudBackupAdapter` is a stub that throws — the `cloud_kit` plugin was removed (broke the Android build, unmaintained). **Google Drive**: `DriveBackupAdapter` (`appDataFolder`) is the adapter wired in DI on both platforms, but the storage screen only lets the patient choose **Local**; iCloud, Google Drive and Balsm Cloud show "Coming soon" (`StorageTargetAvailability.isAvailable => isLocal`). Drive OAuth console setup is still a manual prerequisite. Backup key = Argon2id over a user **recovery secret** + per-backup salt (not `otp_token || device_secret`). Separately, care-team rows (a provider's text only) can sync to Balsm Cloud through the API's `CareTeam` module (encrypted server-side via `CareTeamEncryptionService`), behind the `sync` + `sync_care` flags — **off** in 0.1.0. Sources: `balsm_app/packages/core/lib/src/backup/` (`icloud_backup_adapter.dart`, `backup_key_derivation.dart`), `app/lib/brands/balsm/main_balsm.dart`, `app/lib/balsm_app/storage_target.dart`, `docs/google-drive-backup-setup.md`, `docs/feature-flags.md`, `CHANGELOG.md` 0.1.0.
+
+### A17. Localization — i69n, Arabic + English only (supersedes §12 locale set / file format)
+
+- **2026-07-05 / 2026-07-12**: typed compile-time **i69n** bundles (Balsm fork with a remote runtime source), each module owning its strings (`i18n/messages.i69n.jsonc` + `messages_ar.i69n.jsonc`), regenerated with build_runner. Exactly **two catalogs: English and Arabic**. `ar-EG` / `ar-SA` / `ar-AE` remain registered framework locales but share the one Arabic bundle — no dialect variants. CI has a translation-completeness test (`test/i18n`). Sources: balsm_app `66093ea`, `573acf3`, `01f9c93`; `app/lib/balsm_app/shell.dart` (`supportedLocales`); `packages/core/pubspec.yaml`.
+
+### A18. Hosting — `app.balsm.health` Worker, `api.balsm.health`
+
+- **2026-09-30**: `app.balsm.health` is a **Cloudflare Worker with static assets** serving the Flutter web build, `/.well-known/*` (AASA / assetlinks), `/version/<brand>.json` and `/whats-new`; deployed by `deploy/web/deploy.sh <env>`. A second brand host `pro.balsm.health` (Balsm Pro) uses its own Worker config. Deep links verify against `app.balsm.health` only. Sources: balsm_app `dbd9441`, `deploy/web/wrangler.jsonc`, `docs/app-update.md`, `docs/deep-links.md`.
+- **API**: staging `api-stg.balsm.health` and (since **2026-10-03**) production `api.balsm.health` run from the same `docker-compose.yml` (API + PostgreSQL 16, Traefik) on a Balsm-operated server, in separate compose projects/volumes; production sits behind the Cloudflare proxy (DNS-01 certs). CORS allows only the environment's web app origin. Sources: Balsm-API-DotNet `4188e79`, `a0fce4a`, `README.md` ("Environment hosts"), `.github/workflows/deploy-staging.yml`, `deploy-production.yml`. ⚠ `railway.json` (Dockerfile build) is also present in the API repo; it is not the documented deploy path.
+
+### A19. Sub-processors as built (supersedes §25 / §33 tables)
+
+- Resend (code emails), Sentry SaaS EU (A12), PostHog EU Cloud (A12), Google Drive (adapter present, not user-selectable yet — A16), iCloud (not implemented — A16), Cloudflare (web hosting, DNS/proxy — A18). PostgreSQL is self-run in the API's compose stack (A1), not a managed DB vendor. **reCAPTCHA Enterprise (§21) is not integrated**: the client `RecaptchaAdapter` (`packages/core/lib/src/config/recaptcha_adapter.dart`) is a stub returning no token; OTP abuse is bounded by the API's per-email / per-IP rate limits. Sources: as cited in A1, A12, A16, A18; `Balsm-Core/agents/rules/AGENTS.md`.
+
+### A20. Release 0.1.0
+
+- **2026-10-12**: release PR "Release 0.1.0: the patient app, web build, update check and feature flags" merged to `feature/mvp`; `CHANGELOG.md` section `[0.1.0]` still marked *Unreleased* (not yet served by a store). Source: balsm_app `8dc919c`, `CHANGELOG.md`.

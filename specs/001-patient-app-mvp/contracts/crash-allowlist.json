@@ -69,7 +69,7 @@
     "synthetic free-text allergy / condition / medication names in ar-EG + ar-SA + ar-AE + en",
     "synthetic emergency-contact phones (international formats)"
   ],
-  "vendor": "sentry_flutter ^9.0 on Flutter 3.41.9 / Dart 3.11 (self-hosted Sentry server, AGPL-compatible deployment per Constitution Principle XII)",
-  "applies_via": "Sentry beforeSend + beforeBreadcrumb hooks installed at app boot in lib/core/crash/sentry_init.dart",
+  "vendor": "sentry_flutter ^9.0 on Flutter 3.47 / Dart 3.13 (self-hosted Sentry server, AGPL-compatible deployment per Constitution Principle XII)",
+  "applies_via": "Sentry beforeSend + beforeBreadcrumb (+ beforeSendFeedback) hooks installed at app boot in balsm_app/packages/core/lib/src/crash/sentry_init.dart; the runtime key list is kNonPhiAllowlist (balsm_app/packages/balsm_api/lib/src/transport/non_phi_allowlist.dart), aliased as kTelemetryAllowlist in packages/core/lib/src/telemetry/allowlist.dart (2026-09-30). This file is the policy spec, not the runtime list.",
   "alarm_path": "Any non-allowlisted field observed on the wire fails the build via CI guard test test/phi_leak_fuzz_test/sentry_allowlist_test.dart"
 }

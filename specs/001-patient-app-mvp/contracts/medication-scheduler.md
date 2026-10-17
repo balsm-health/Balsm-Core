@@ -2,6 +2,8 @@
 
 Spec refs: US3, FR-020…FR-024, FR-215, FR-217, SC-004, SC-015. Research §10, §14.
 
+> **Implementation status (2026-10-17)**: the OS-notification scheduler below is **not built yet** — no `zonedSchedule` call exists in `balsm_app` (`flutter_local_notifications` is only a `core` dependency). What ships (*2026-09-30*, `balsm_app/docs/medications.md`) is an in-app daily to-take list: doses are derived from the schedule by `dosesOn` (`modules/medications/lib/src/domain/services/dose_schedule.dart`) and the patient marks them Taken / Skipped / Snoozed from the Meds tab; the last 7 days drive the adherence ring. The notification, heartbeat, daily-summary and timezone-shift sections remain the target design and are tracked in gaps.
+
 ## Scheduling primitive
 
 `flutter_local_notifications.zonedSchedule(id, title, body, tzDateTime, ...)` with:
@@ -14,6 +16,8 @@ Both fire the OS-native notification — no foreground process required (covers 
 ## Per-medication schedule shapes
 
 Stored in `medication.schedule_payload` (JSON):
+
+> *Changed 2026-09-30 (as built)*: the table is `medications` and the shape is split into `schedule_type` (`once` | `daily` | `everyHours` | `everyDays`; `weekly` / `custom` remain in the enum for older rows) + `schedule_config` JSON `{ "times": ["08:00","20:00"], "days"?: [..], "interval"?: N, "frequency_note"?: "…", "duration"?: "period|untilEmpty|other", "duration_note"?: "…" }`, with `start_date` / `end_date` columns. New meds start at local midnight of the day they are added. There is **no `tz` field** — times are device-local wall clock; the per-medication `tz` and FR-023 confirmation below are not implemented. See data-model §2.5.
 
 ### Daily
 
@@ -81,11 +85,13 @@ Modal-style picker presented after `skipped` action:
 
 Selection writes `medication_dose_event(outcome='skipped', reason=<code>, note=<freetext if 'other'>)`.
 
+*As built*: `dose_events` has no `reason` / `note` columns, so a skip reason is not persisted (see gaps).
+
 ## Snooze flow (US3 acceptance)
 
 `snoozed_15m` action:
 
-1. Write `medication_dose_event(outcome='snoozed', scheduled_at, actual_at)`.
+1. Write `medication_dose_event(outcome='snoozed', scheduled_at, actual_at)`. *As built*: the row is `dose_events(outcome='snoozed', scheduled_at, recorded_at, snooze_until)` — `actual_at` is named `recorded_at`, and the snooze target is stored on the row.
 2. Schedule a new one-shot `zonedSchedule` for `now() + 15 min` with the same medication context.
 3. The follow-up notification's `Taken` / `Skip` / `Snooze` actions apply to the original dose (carries the same `scheduled_at`).
 
@@ -128,7 +134,7 @@ Every dose outcome writes a new `medication_dose_event` row — never UPDATE, ne
 
 Corrections (US3 #6): user-initiated late edit produces a new row with `outcome='correction'` + `parent_event_id` pointing to the row being corrected.
 
-SQLite triggers reject any UPDATE / DELETE attempt at the DB level (research §9).
+SQLite triggers reject any UPDATE / DELETE attempt at the DB level (research §9). *As built*: triggers `dose_events_no_update` / `dose_events_no_delete` on `dose_events`; deleting a medication is a soft delete (`end_date` set to yesterday), so its dose history is preserved.
 
 ## End-date handling (US3 #8)
 

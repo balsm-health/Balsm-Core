@@ -11,7 +11,9 @@ Every domain module ships as its own Dart package under `modules/` (named after 
 - `go_router` named routes.
 - Read-side repository interfaces published from a module's `domain/` barrel (read-only).
 
-## Package taxonomy (14 packages total — was 21)
+## Package taxonomy (16 packages total — was 21; 14 before `prescriptions` + `self_report`)
+
+**Repo layout (as built, `balsm_app`)**: domain modules under `modules/<module>/`; `core`, `balsm_api` and `balsm_boundary_lint` under `packages/`; the runnable shell at `app/`. Paths in this document written as `core/…` or `<module>/…` mean `packages/core/…` and `modules/<module>/…`.
 
 ### Layer 0 — Shared core layer (one package)
 
@@ -23,10 +25,10 @@ Every domain module ships as its own Dart package under `modules/` (named after 
 
 | Package | Role |
 |---|---|
-| `balsm_api` | HTTP client layer for the .NET API (`BalsmApiClient` + typed endpoint adapters) — the consumer plane's **published-language** surface (maps to the sanctioned non-context value `infrastructure`). Modules never hand-roll HTTP. |
+| `balsm_api` | HTTP client layer for the .NET API (`BalsmApiClient` + typed endpoint adapters) — the consumer plane's **published-language** surface (maps to the sanctioned non-context value `infrastructure`). Modules never hand-roll HTTP. *As built (scaffolded 2026-07-02)*: abstract per-area interfaces (`AuthApi`, `SessionsApi`, …) + dio implementations + hand-written DTOs, every path in `lib/src/api_routes.dart`; wired through `core` `Provider<XxxApi>`s. Also owns the single telemetry allowlist `kNonPhiAllowlist` (2026-09-30). Design: `balsm_app/docs/superpowers/specs/2026-07-02-balsm-api-package-design.md`. |
 | `balsm_boundary_lint` | Custom_lint rules; dev_dependency of every other package (`tooling`). Validates each module README's `context:` frontmatter against the canonical inventory. |
 
-### Layer 2 — Module packages under `modules/` (10 packages; **no `feature_` prefix** per 2026-06-15 directive)
+### Layer 2 — Module packages under `modules/` (12 packages; **no `feature_` prefix** per 2026-06-15 directive)
 
 Module *concern* ≠ bounded context: the concern is what the package does; the **Bounded context** column is the canonical model boundary it belongs to (Constitution Principle IV — one context per module, many modules per context allowed).
 
@@ -38,8 +40,10 @@ Module *concern* ≠ bounded context: the concern is what the package does; the 
 | `emergency_card` | Emergency card + QR | Personal Health (**Core**) | `EmergencyCardSnapshot`, `EmergencyQrToken` | `EmergencyQrTokenMinted`, `EmergencyQrTokenRevoked` |
 | `medications` | Medication reminders | Personal Health (**Core**) | `Medication` (root) + append-only `DoseEvent` entity | `MedicationAdded`, `DoseTaken`, `DoseSkipped`, `DoseSnoozed`, `DoseMissed`, `DoseCorrected` |
 | `records` | Patient-owned timeline (mirror entries per ADR-12) | Personal Health (**Core**) | `TimelineEntry` (append-only; `external_source` discriminator — see `architecture/bounded-contexts/personal-health.md`) | `TimelineEntryAppended` |
+| `prescriptions` | Patient-held prescription records + pharmacy reference code *(added 2026-09-01)* | Prescriptions (**Core**) | per module README | per module README |
+| `self_report` | Symptom / pain / mood / vitals check-in journal with body-map regions *(added 2026-07-24)* | Personal Health (**Core**) | per module README | per module README |
 | `sessions` | Active sessions | Identity & Access | `ActiveSession` | `SessionRevoked` |
-| `account` | Country / language settings | Identity & Access | — | `CountryChanged`, `LanguageChanged` |
+| `account` | Country / language settings; *since 2026-07-21* also the cloud identity profile (`PATCH /account/profile`) | Identity & Access | — | `CountryChanged`, `LanguageChanged` |
 | `deletion` | Deletion FSM | Identity & Access | `DeletionRequest` | `DeletionRequested`, `DeletionCancelled`, `DeletionPurged` |
 | `geofence_block` | Denied-country gate | Identity & Access | — | `BlockedSignupAttempted` |
 
@@ -68,10 +72,11 @@ core/
     src/
       domain/                       # SHARED KERNEL — Result<T>, AppFailure, AppEvent, UuidV7, CountryCode, Bcp47Tag, Iso8601Timestamp, Money. Pure Dart. No Flutter import.
       event_bus/                    # Stream<AppEvent> pub/sub + replay buffer
-      db/                           # drift root + SQLCipher boot + UUID v7 BLOB adapter + migration runner
+      db/                           # drift root + SQLCipher boot + migration runner (UUIDs stored as canonical TEXT — see data-model §2)
       network/                      # Dio + PHI-leak interceptor (typed API surface lives in the `balsm_api` package — published language for the .NET API)
       localization/                 # Translation Catalog + Country Registry (Gregorian-only)
-      crash/                        # Sentry init + allowlist scrubber (beforeSend / beforeBreadcrumb)
+      crash/                        # Sentry init + beforeSend / beforeBreadcrumb scrub hooks
+      telemetry/                    # AnalyticsLogger facade (Sentry + PostHog), kTelemetryAllowlist (alias of balsm_api kNonPhiAllowlist), scrubbers
       secure_storage/               # Keychain / EncryptedSharedPreferences wrapper
       notifications/                # flutter_local_notifications wrapper + zonedSchedule primitives
       kit/                          # shared widgets, theme, RTL helpers
@@ -83,6 +88,8 @@ core/
     network/
     ...                             # each subdir has its own test tree
 ```
+
+*As built (2026-10-17)*: `packages/core/lib/src/` also carries `auth_context`, `backup`, `cache`, `config`, `contracts`, `data_source`, `deeplink`, `dev`, `extensions`, `flags`, `sync` (care-team outbox), `update` and `web`; `notifications/` currently holds only permission-state types (no `zonedSchedule` wrapper yet — see `medication-scheduler.md`).
 
 ## DDD layering per module package (unchanged from prior contract)
 
@@ -197,13 +204,15 @@ Each module owns its drift tables exclusively (Constitution Principle IV: a cont
 
 | Owner module | Bounded context | Tables |
 |---|---|---|
-| `profile` | Personal Health | `health_profile`, `allergy`, `chronic_condition`, `emergency_contact` |
-| `medications` | Personal Health | `medication`, `medication_dose_event` |
+| `profile` | Personal Health | `health_profile`, `allergy`, `chronic_condition`, `emergency_contact`; *since 2026-09-23* `care_provider`, `care_provider_file` (care team, cloud-mirrored per spec 003 via `core` `sync_outbox` / `sync_cursor`) |
+| `medications` | Personal Health | `medications`, `dose_events` *(as built — named `medication` / `medication_dose_event` in the original model)* |
 | `disclosure` | Identity & Access | `disclosure_acceptance` |
-| `emergency_card` | Personal Health | `emergency_qr_local_snapshot` (local ciphertext + key for the lock-screen widget) |
-| `records` | Personal Health | (P002 — timeline tables per `architecture/bounded-contexts/personal-health.md`; skeleton only in P001) |
+| `emergency_card` | Personal Health | `emergency_qr_local_snapshot` (local ciphertext + key for the lock-screen widget) — *not built as of 2026-10-17; no such table exists* |
+| `records` | Personal Health | `health_record` *(Changed 2026-07-12: health-record vault metadata; document bytes in the app documents dir)* |
+| `prescriptions` | Prescriptions | `prescription` *(2026-09-01)* |
+| `self_report` | Personal Health | `check_in`, `check_in_symptom`, `check_in_pain_region` *(2026-07-24)* |
 
-No cross-module FKs in P001. `core.db` runs the union drift migration.
+No cross-module FKs in P001. `core.db` runs the union drift migration. *As built*: the schema is raw SQL in `balsm_app/packages/core/lib/src/db/app_database.dart` (`_phiSchema`, applied idempotently in `beforeOpen` plus `_ensureColumn` patches; `schemaVersion` 1, no generated drift tables). Non-PHI `cache_entry` and `map_pack_download` / `map_pack_name` live in the same database but outside `_phiSchema` and never enter backups.
 
 ## Test scope per layer
 

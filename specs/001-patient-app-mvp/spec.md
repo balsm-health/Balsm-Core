@@ -2,8 +2,29 @@
 
 **Feature Branch**: `001-patient-app-mvp`
 **Created**: 2026-06-16
-**Status**: Draft — **reconstructed from derived artifacts** (data-model.md, tasks.md, design/MASTER.md, research.md, design/SCREEN-INVENTORY.md, contracts/). Replaces a prior unrecoverable spec.md (no git history). All FR/SC/US identifiers used by derived artifacts are preserved in this reconstruction.
+**Status**: Implemented, with open gaps. Shipped as app **0.1.0** (balsm_app `feature/mvp` == `main`, `app/pubspec.yaml` `0.1.0+9`, CHANGELOG still "Unreleased") against Balsm-API-DotNet `feature/phase-01/mvp`. **Store submission pending:** App Store submission of 1.0 (build 7) was rejected on 2026-10-14 (guideline 2.3.7, price in screenshots; guideline 2.2, beta appearance). That is a release status, not a requirement of this spec. Audited against code on 2026-10-17; requirements the code deliberately changed are marked "Changed YYYY-MM-DD", and bugs and unfinished items are listed in [gaps.md](./gaps.md).
+**Origin**: reconstructed from derived artifacts (data-model.md, tasks.md, design/MASTER.md, research.md, design/SCREEN-INVENTORY.md, contracts/). It replaces a prior spec.md that could not be recovered (no git history). All FR/SC/US identifiers used by derived artifacts are preserved.
 **Input**: User description: "Consumer patient app MVP for Egypt, KSA, UAE. Multi-locale (Arabic + English) RTL-native. Single global account across countries. Passwordless 3-channel auth (email OTP + Google + Apple). Health profile on-device. Emergency QR with TTL. Medication reminders offline. Self-service deletion. Active sessions management. Country + language change post-signup. Mobile + Flutter Web public routes."
+
+### As-built summary (2026-10-17)
+
+- **Backend**: .NET 10 modular monolith (`Balsm-API-DotNet`), custom HS256 JWT (15-minute access, 30-day refresh). There is no Supabase (2026-06-17 pivot). Cloud data is non-PHI except a field-encrypted DOB; as-built, the account row also holds name, gender, nationality, phone and a national-ID ciphertext (gaps.md N9).
+- **Sign-in**: email + password, plus a single email-code entry for everyone. OTP purpose `continue` covers both sign-up and sign-in; purpose `reset` resets a password, and purpose `delete` proves identity before a deletion. A `language` field picks the email language. A magic link is carried alongside the code. Google/Apple OIDC is built but ships switched off. See FR-001.
+- **Client**: Flutter melos monorepo with 16 packages (`packages/{core,balsm_api,balsm_boundary_lint}`, 12 modules under `modules/`, and the `app/` shell).
+  - The live UI is the app shell `balsm_app/app/lib/balsm_app/` (sign-in: `screens/auth_flow.dart`). Several module presentation screens are no longer mounted.
+  - The web build is the full signed-in app at `app.balsm.health` (2026-10-10, balsm_app `docs/web-app.md`). It is not limited to the public routes.
+- **Added beyond this spec** (all as-built):
+  - Feature flags behind one interface, served by PostHog (`balsm_app/docs/feature-flags.md`).
+  - Product analytics on PostHog EU, opt-out, no session replay; crash reporting on Sentry. Both go through one scrubbed `AnalyticsLogger` facade.
+  - Dev Config overlay opened by a shake, present in every flavor; server switching is limited to dev and staging.
+  - Update check with withdrawable releases and forced update (`balsm_app/docs/app-update.md`).
+  - Offline account (`balsm_app/docs/offline-account.md`, merged 2026-10-01).
+  - Records, prescriptions, self-report, trends and check-in surfaces (see Out of Scope).
+- **Descoped by decision**: OS medication reminders (2026-09-10, FR-017 group).
+- **Changed by decision**:
+  - The emergency QR became an identity-only profile QR (2026-09-15, FR-011).
+  - Languages are Arabic and English only (2026-10-11, FR-201).
+- **Cross-reference**: the care team syncs to Balsm Cloud under **spec 003**, not this spec. The sync ships switched off behind flags (CHANGELOG 0.1.0 "Changed").
 
 ---
 
@@ -12,6 +33,8 @@
 ### User Story 1 — Sign up and reach home (Priority: P1)
 
 A first-time patient downloads the app, picks their country (Egypt by default if device-locale matches), enters their email, receives a 6-digit code, enters the code, accepts a consolidated privacy disclosure tied to their country's supervisory authority, and lands on the home screen with a personalized greeting and nudges to complete their profile and emergency card. Alternative path: same flow via Google or Apple sign-in (one tap, no code).
+
+> **Changed 2026-09-25 / 2026-09-15 (as-built):** there is no separate sign-up form and no country picker at sign-up. One email entry serves everyone: a password, or an emailed code (purpose `continue`) that signs in an existing account or creates a new one. Registration ends at the code (balsm_app `45fc414`), so DOB is asked in Personal details and not at sign-up. The country defaults to the device home country. Google/Apple sign-in (scenarios 3–4) is built but ships switched off (balsm_app `9cb8496`, 2026-09-10). Scenario 2 (denied-country screen) and scenario 5 (restore prompt) are not reachable; see gaps.md G5, N10.
 
 **Why this priority**: Without signup, no other story works. This is the MVP boundary — implementing only this delivers a viable demonstrable product (basic onboarded user with a home screen).
 
@@ -49,6 +72,8 @@ A signed-in patient claims a globally-unique handle (`@noor.health` style — le
 
 A patient who already has an account on phone A signs into the app on phone B (lost phone, upgrade, second device). After OTP success, the app detects an encrypted backup blob in the user's own cloud (iCloud Drive on iOS, Google Drive on Android) and offers to restore. On acceptance, the on-device drift database is rehydrated and the user sees their handle, profile, medications, and dose history.
 
+> **As-built 2026-10-17:** not delivered. The backup and restore code exists in `balsm_app/packages/core/lib/src/backup/`, but nothing runs it in the live app. The storage picker offers Local only, and the iCloud adapter is a stub (gaps.md G5).
+
 **Why this priority**: Without this, every new device = empty account = lost medication schedules + missed doses. The patient population includes 65+ chronic patients who replace devices and cannot re-enter 14 medications from memory. This was clarified in Session 2026-06-16 Q1.
 
 **Independent Test**: Complete US1 + US1a on phone A → backup blob uploaded to iCloud/Drive within 60 seconds of profile save → sign out → install fresh app on phone B → complete OTP → see "Restore from your backup?" prompt → accept → all data appears within 30 seconds (SC-002a).
@@ -67,6 +92,13 @@ A patient who already has an account on phone A signs into the app on phone B (l
 
 A patient mints an emergency QR code from their emergency card. The QR encodes a URL like `{BASE_URL}/emergency/<token>#k=<key>`. A bystander (rescuer, paramedic, ER nurse) scans the QR with any phone camera, opens the URL, and sees a localized emergency card (blood type, allergies, chronic conditions, current medications, emergency contact name + phone with tap-to-call). The TTL is configurable (1h / 6h / 24h / 7d) and the patient can revoke at any time. iOS Lock Screen widget and Android Quick Settings tile expose a frequently-used summary.
 
+> **Changed 2026-09-15 (as-built):** the emergency QR became an identity-only **profile QR** (`contracts/emergency-token.md` v2.0, Balsm-Core `99f4262`).
+> - The payload is name, DOB and gender: no blood type, allergies, medications or contacts.
+> - The URL is `/t/{jti}#k=<key>`, with `/emergency/{jti}` kept as an alias.
+> - The live UI offers a permanent code plus rotate and scan history, with no TTL picker (amended FR-014).
+>
+> The lock-screen widget (scenario 5) is not delivered (gaps.md G10).
+
 **Why this priority**: The "emergency on a locked phone" promise is the single most distinctive value of this product. Without a working QR roundtrip, the brand promise collapses.
 
 **Independent Test**: Complete US1 → tap "Finish card" nudge from home → fill emergency card → mint QR with TTL 24h → scan QR with a second device (camera app) → public page opens within 5 seconds → revoke QR from phone → scan again → "This QR has expired" page renders within 2 seconds of revoke (SC-014).
@@ -84,6 +116,8 @@ A patient mints an emergency QR code from their emergency card. The QR encodes a
 ### User Story 3 — Medication reminders offline (Priority: P3)
 
 A patient adds medications with daily, weekly, or custom-day schedules. The app fires local notifications at the scheduled times. Notifications work offline for at least 7 days. The patient marks doses as taken / skipped / snoozed; missed doses are detected automatically on next app foreground. Dose events are append-only (no edit, no delete) — corrections create a new linked event.
+
+> **Changed 2026-09-10 (descoped):** OS medication reminders were removed as out of MVP scope (balsm_app `e8ac1c4`; `balsm_app/docs/medications.md`: "no notifications yet"). This removed the scheduler, the missed-dose detector, the permission re-request sheet, the timezone-shift modal and core `NotificationService`. What ships is the medication list with schedules, today's to-take list and append-only dose recording (scenario 5). Scenarios 1–3 and 6 are deferred. Scenario 4 is partial (gaps.md N15).
 
 **Why this priority**: Chronic patients (diabetes, hypertension, controlled-substance schedules) need reliable reminders. Off-network reliability is non-negotiable. Without this, the product is a static info card.
 
@@ -131,7 +165,7 @@ After 5 failed sign-in attempts in a rolling 10-minute window, the account is lo
 
 1. **Given** 5 wrong OTP attempts in 10 minutes, **When** the 6th attempt is made, **Then** the server returns 423 (locked) with `Retry-After` header and the app renders a countdown.
 2. **Given** a locked account, **When** the patient taps "Contact support", **Then** the device mail client opens with `support@balsm.health` pre-filled — no app auth required.
-3. **Given** a locked account, **When** the patient navigates to the public status page, **Then** they see current Supabase health and any active incident announcements.
+3. **Given** a locked account, **When** the patient navigates to the public status page, **Then** they see current service (API) health and any active incident announcements. *(Changed 2026-06-17: no Supabase — backend is the .NET API.)*
 4. **Given** a Sessions list, **When** the patient taps "Revoke" on a non-current device, **Then** that session token is invalidated within 2 seconds and the device is removed from the list.
 5. **Given** the patient taps "Sign out everywhere except this device", **When** they confirm, **Then** all other sessions are revoked and only the current device remains.
 
@@ -251,27 +285,32 @@ A patient who signed up in Egypt later switches their country to Saudi Arabia (r
 
 **Authentication & Account (FR-001..FR-008)**
 
-- **FR-001**: System MUST authenticate users via 3 channels: email OTP (6-digit code, 10-minute expiry), Google Sign-In, Apple Sign-In. NO phone OTP. NO password.
-- **FR-001a**: System MUST deliver OTP emails via Resend.com with `noreply@balsm.health` sender. Email subject + body + sender lockup MUST match the user's `preferred_language`; localized templates for `en`, `ar-EG`, `ar-SA`, `ar-AE`.
-- **FR-002**: System MUST allow users to claim a globally-unique handle matching regex `^[a-z0-9_.]{3,30}$`, case-insensitive uniqueness.
+- **FR-001**: System MUST authenticate users via 3 channels: email OTP (6-digit code, 10-minute expiry), Google Sign-In, Apple Sign-In. NO phone OTP. NO password. *(**Changed 2026-07-19 → 2026-10-12, as-built:**
+  - Passwords added (Argon2id, at least 8 characters; `POST /auth/password`, `/auth/password/sign-in`, `/auth/password/reset`) — Balsm-API-DotNet `28f7d35`.
+  - Email-code login was removed on 2026-08-02 (`c208c25`). On 2026-09-25 it was replaced by one email-code entry for everyone (`c88034d`). `POST /auth/otp/request` takes `purpose`: `continue` (sign-up and sign-in; legacy alias `register`), `reset` or `delete`. It also takes `language` (`1d30e10`, 2026-10-12). See `Balsm-API-DotNet/src/Modules/Auth/Balsm.Auth.Application/Commands/OtpPurpose.cs`.
+  - A magic link (`GET /auth/otp/link`, `POST /auth/otp/verify-link`) is carried alongside the code (2026-07-30).
+  - The code is still 6 digits with a 10-minute expiry.
+  - Google/Apple OIDC is implemented server-side, but the client ships with it switched off (balsm_app `9cb8496`). "NO password" no longer holds; "NO phone OTP" still holds.)*
+- **FR-001a**: System MUST deliver OTP emails via Resend.com with `noreply@balsm.health` sender. Email subject + body + sender lockup MUST match the user's `preferred_language`; localized templates for `en`, `ar-EG`, `ar-SA`, `ar-AE`. *(Changed 2026-10-12: two templates only (`en`, `ar`), with wording per purpose. The language comes from the request's `language` field, then `Accept-Language`, then `en`. See `Balsm-API-DotNet/src/Balsm.Infrastructure/Auth/OtpEmail.cs`.)*
+- **FR-002**: System MUST allow users to claim a globally-unique handle matching regex `^[a-z0-9_.]{3,30}$`, case-insensitive uniqueness. *(As-built bug: the server regex `^[a-z0-9_]{3,30}$` rejects `.`; gaps.md N5.)*
 - **FR-003**: System MUST reject handles in the reserved-handle blocklist (`admin`, `balsm`, `support`, `api`, `help`, `null`, `health` + curated extensions).
-- **FR-004**: System MUST accept Apple `hide-my-email` relay addresses as valid email-of-record.
+- **FR-004**: System MUST accept Apple `hide-my-email` relay addresses as valid email-of-record. *(Server accepts it; Apple sign-in ships switched off on the client — see FR-001.)*
 - **FR-005**: System MUST refuse signup from countries in the denied-country blocklist (OFAC + Apple/Google denied lists) at the `geofence-check` boundary.
 - **FR-006**: Users MUST land on a personalized home screen after signup, showing their display name and nudges for incomplete sections.
-- **FR-007**: System MUST limit failed sign-in attempts to 5 per email/sub in a rolling 10-minute window; subsequent attempts within 15 minutes MUST return locked status.
+- **FR-007**: System MUST limit failed sign-in attempts to 5 per email/sub in a rolling 10-minute window; subsequent attempts within 15 minutes MUST return locked status. *(As-built: thresholds defined in `AccountLockout.cs` but never recorded — gaps.md N1.)*
 - **FR-008**: System MUST suggest 3 alternative handles when a chosen handle is taken or reserved.
 
 **Health Profile & PHI (FR-009..FR-013)**
 
-- **FR-009**: All clinical PHI (health profile, allergies, conditions, contacts, medications, dose events) MUST live on-device only. Balsm servers MUST NEVER receive PHI plaintext.
+- **FR-009**: All clinical PHI (health profile, allergies, conditions, contacts, medications, dose events) MUST live on-device only. Balsm servers MUST NEVER receive PHI plaintext. *(Cross-reference: the care team (providers) can sync to Balsm Cloud under **spec 003**, which amends this requirement for that data. The sync ships switched off (CHANGELOG 0.1.0). As-built, the cloud account row also holds name, gender, nationality, phone and a national-ID ciphertext (Balsm-API-DotNet `8ce87e1`, 2026-07-21). That exceeds the DOB-only exception and needs a decision (gaps.md N9).)*
 - **FR-009a**: System MUST support multi-device restore via user-owned encrypted backup (iCloud Drive on iOS, Google Drive on Android). Balsm MUST NEVER hold the backup plaintext or encryption key.
 - **FR-009b**: Backup restore MUST be explicit opt-in (default OFF on first-device-pairing; offered on second-device-sign-in).
 - **FR-009c**: System MUST debounce backup uploads to at most 1 per hour during steady-state mutation; MUST force upload on app background, sign-out, and critical events (dose marked taken, medication added, deletion request). *(Q4, 2026-06-17)*
 - **FR-009d**: System MUST resolve concurrent aggregate edits across devices with last-writer-wins keyed on `updated_at`; MUST preserve all DoseEvent entries from all devices with duplicate-collision detection. *(Q4, 2026-06-17)*
 - **FR-009e**: System MUST detect dose-event duplicates within ±5 minutes of identical `(medication_id, scheduled_at, outcome)` and present a non-blocking dedup banner on `meds.today`. *(Q4, 2026-06-17)*
 - **FR-010**: System MUST support: blood type (9 enum values incl. Unknown), allergies (max 50, with severity {severe, moderate, mild}), chronic conditions (with optional ICD-10 code + onset year), emergency contacts (name + relationship + phone, no max).
-- **FR-011**: Emergency card snapshot MUST surface: blood type, allergies, conditions, current medications (drug name + dose), primary emergency contact.
-- **FR-013**: Emergency QR token MUST encode an Ed25519-signed JTI + AES-256-GCM-encrypted profile payload. Encryption key MUST be generated client-side per token and MUST NEVER reach Balsm servers (carried in URL fragment).
+- **FR-011**: Emergency card snapshot MUST surface: blood type, allergies, conditions, current medications (drug name + dose), primary emergency contact. *(**Changed 2026-09-15:** the profile QR carries identity only (name, DOB, gender) per `contracts/emergency-token.md` v2.0. The clinical card stays on-device.)*
+- **FR-013**: Emergency QR token MUST encode an Ed25519-signed JTI + AES-256-GCM-encrypted profile payload. Encryption key MUST be generated client-side per token and MUST NEVER reach Balsm servers (carried in URL fragment). *(Changed 2026-09-15: AES-256-GCM with the key in the fragment is implemented. Ed25519 payload signing is out of scope for P001 per contract v2.0. The `jti` is a client-generated UUIDv4.)*
 
 **Emergency QR (FR-014..FR-015)**
 
@@ -280,15 +319,15 @@ A patient who signed up in Egypt later switches their country to Saudi Arabia (r
 
 **Medications & Dose Tracking (FR-016..FR-023)**
 
-- **FR-016**: System MUST support medications with daily / weekly (day-of-week selection) / custom / as-needed schedule shapes.
-- **FR-017**: System MUST fire local notifications at scheduled times offline for at least 7 days from last app foreground.
+- **FR-016**: System MUST support medications with daily / weekly (day-of-week selection) / custom / as-needed schedule shapes. *(As-built 2026-09-30: once / daily / every N hours / every N days / free text (`balsm_app/docs/medications.md`). Weekly-by-day and as-needed are not offered.)*
+- **FR-017**: System MUST fire local notifications at scheduled times offline for at least 7 days from last app foreground. *(**Changed 2026-09-10 — descoped:** OS reminders removed from the MVP (balsm_app `e8ac1c4`). FR-017, FR-017a, FR-017b, FR-018, FR-018a and FR-023 are deferred, and no notification is ever posted. FR-017c still applies: Meds is a bottom-nav tab.)*
 - **FR-017a**: System MUST detect notification-permission state on app foreground and emit a domain event `NotificationPermissionChanged(granted | denied | provisional)`. *(Q3, 2026-06-17)*
 - **FR-017b**: System MUST surface a non-blocking permission re-request sheet at most once per 14-day rolling window when permission is denied AND the user has added at least 1 medication. *(Q3, 2026-06-17)*
 - **FR-017c**: `meds.today` MUST be reachable in ≤1 tap from home regardless of notification permission state — it is the primary medication-reminder fallback surface. *(Q3, 2026-06-17)*
 - **FR-018**: Notification body MUST be a localized generic string. Drug name, dose, schedule MUST NEVER appear in notification body/title/subtitle/summary/watchOS preview/Wear card.
 - **FR-018a**: Notification tap MUST deep-link into `meds.today` with the due-dose highlighted; multi-dose-at-same-minute MUST render all due doses in the today list.
 - **FR-019**: Dose events MUST be append-only (outcomes: taken, skipped, snoozed, missed, correction). UPDATE and DELETE MUST be prevented at the storage layer.
-- **FR-020**: Medications MUST support an optional "controlled substance" flag (user-marked in P001; pre-seeded list deferred to P002).
+- **FR-020**: Medications MUST support an optional "controlled substance" flag (user-marked in P001; pre-seeded list deferred to P002). *(As-built: the column exists, but the live form cannot set it and no badge is shown — gaps.md N15.)*
 - **FR-022**: Corrections to past doses MUST be recorded as new linked events (with `parent_event_id`), never as edits.
 - **FR-023**: System MUST detect timezone shifts on app foreground and present a confirmation modal asking whether to recompute reminder times.
 
@@ -296,8 +335,8 @@ A patient who signed up in Egypt later switches their country to Saudi Arabia (r
 
 - **FR-031**: Self-service deletion MUST present a pre-confirm screen exhaustively listing: data deleted now (cloud), data wiped from this phone (on-device PHI), data retained 2 years (anonymous deletion log).
 - **FR-032**: Deletion MUST enter a 7-day grace period before purge; user MAY cancel by signing back in within grace.
-- **FR-034**: Emergency QR tokens MUST be revoked immediately on deletion request.
-- **FR-035**: System MUST list active sessions (device label, type, first-seen, last-activity, approximate location) with per-session revoke.
+- **FR-034**: Emergency QR tokens MUST be revoked immediately on deletion request. *(As-built: not done — gaps.md N4.)*
+- **FR-035**: System MUST list active sessions (device label, type, first-seen, last-activity, approximate location) with per-session revoke. *(As-built: no `active_session` rows are ever created, so the list is always empty — gaps.md N2, G11.)*
 - **FR-036**: System MUST support "Sign out everywhere except this device" with single confirmation.
 
 **Disclosure & Consent (FR-040..FR-044)**
@@ -310,42 +349,42 @@ A patient who signed up in Egypt later switches their country to Saudi Arabia (r
 
 - **FR-045**: OTP attempts MUST be rate-limited (3 requests / 10-minute per email).
 - **FR-045a**: System MUST throttle OTP requests per source IP at 10 per rolling 60-minute window. *(Q2, 2026-06-17)*
-- **FR-045b**: System MUST cap global OTP delivery at 10,000 per rolling 60-minute window with auto-pause + on-call alert on breach. *(Q2, 2026-06-17)*
-- **FR-045c**: System MUST invoke an invisible CAPTCHA assessment on the email signup form when per-email or per-IP rate has been exceeded within the previous 24 hours. *(Q2, 2026-06-17)*
+- **FR-045b**: System MUST cap global OTP delivery at 10,000 per rolling 60-minute window with auto-pause + on-call alert on breach. *(Q2, 2026-06-17)* *(As-built: the cap is enforced through `IRateLimitStore` (Redis in cloud); a breach only logs an error, with no auto-pause or alert — gaps.md N11.)*
+- **FR-045c**: System MUST invoke an invisible CAPTCHA assessment on the email signup form when per-email or per-IP rate has been exceeded within the previous 24 hours. *(Q2, 2026-06-17)* *(As-built: not integrated — gaps.md G8.)*
 - **FR-046**: Lockout MUST display countdown + support contact. Lockout pause-clock MUST be capped at 14 days absolute (prevents indefinite-extension attack via grace-pause loop).
 - **FR-046a**: All hard-blocking screens (lockout, geofence-blocked, 404, network-error) MUST expose at least one support channel reachable without app auth.
-- **FR-046b**: Public status page at `{BASE_URL}/status` MUST exist and display current service health + recent incident feed.
+- **FR-046b**: Public status page at `{BASE_URL}/status` MUST exist and display current service health + recent incident feed. *(As-built: `GET /status` (a DB probe returning `operational`/`degraded`) plus an in-app `StatusScreen`. There is no public web route and no incident feed — gaps.md G6.)*
 - **FR-046c**: System MUST provide a manual support-mediated account recovery path requiring identity verification with a minimum of 2 of: prior `handle`, signup `country_code`, approximate signup month/year, last-known partial email (first + last character of local part). *(Q5, 2026-06-17)*
 - **FR-046d**: Account recovery MUST enforce a 30-day cooling-off window; original email of record is quarantined for 30 days; original owner MAY reverse the recovery by proving identity during that window. Recovery iterations capped at 3 per 6-month rolling window per encrypted-DOB row. *(Q5, 2026-06-17)*
 - **FR-046e**: Account recovery MUST NOT restore on-device PHI — only cloud-side non-PHI plus a re-keyed encrypted DOB. User is informed in the recovery email that backup-restore from their own cloud requires retaining the original OTP-token-derived key, which recovery does not provide. *(Q5, 2026-06-17)*
-- **FR-047**: Cloud `user_account.date_of_birth_ciphertext` MUST be field-level-encrypted via pgcrypto pgp_sym. Server key MUST rotate at least annually.
+- **FR-047**: Cloud `user_account.date_of_birth_ciphertext` MUST be field-level-encrypted via pgcrypto pgp_sym. Server key MUST rotate at least annually. *(Changed 2026-06-17: AES-256-GCM at the .NET application layer (`DobEncryptionService`) instead of pgcrypto. Key rotation is not implemented — gaps.md N11.)*
 - **FR-048**: Every decryption of `date_of_birth_ciphertext` MUST append a row to `user_account_audit_log` capturing actor, source IP, correlation ID, timestamp.
 
 **Residency (FR-049)**
 
-- **FR-049**: UAE-resident user signup MUST provision rows on a UAE-resident Supabase project. ⚠ **Known gap (Q3, 2026-06-16)**: encrypted DOB residency is pinned at signup and does NOT migrate on country-change. EG-signed-up user relocating to UAE retains EU-resident encrypted DOB. Documented in `docs/compliance-risks.md` RR-001; disclosed in UAE Apple/Google data-safety filings.
+- **FR-049**: UAE-resident user signup MUST provision rows on a UAE-resident Supabase project. ⚠ **Known gap (Q3, 2026-06-16)**: encrypted DOB residency is pinned at signup and does NOT migrate on country-change. EG-signed-up user relocating to UAE retains EU-resident encrypted DOB. Documented in `docs/compliance-risks.md` RR-001; disclosed in UAE Apple/Google data-safety filings. *(Changed 2026-07-17: residency routing descoped for P001 — single EU region; `Balsm-Core/docs/compliance-risks.md` RR-003.)*
 
 **Localization (FR-201..FR-219)**
 
-- **FR-201**: System MUST support 4 first-class locales: `en`, `ar-EG`, `ar-SA`, `ar-AE`. Other locales MUST fall back to `en`.
+- **FR-201**: System MUST support 4 first-class locales: `en`, `ar-EG`, `ar-SA`, `ar-AE`. Other locales MUST fall back to `en`. *(**Changed 2026-10-11:** the app is Arabic and English only (`en`, `ar`; balsm_app `7bb17bf`, i69n bundles). ar-EG, ar-SA and ar-AE share the single Arabic catalog. This also governs FR-205, SC-203 and SC-301, now measured on 2 locales.)*
 - **FR-203**: Country change MUST trigger fresh re-auth + fresh disclosure-version acceptance.
 - **FR-205**: Translation catalog MUST achieve ≥98% key coverage per first-class locale at every release.
 - **FR-207**: Default-class locales (non-first-class) MUST fall back to `en` without UI breakage.
 - **FR-209**: Phone-number country hint MUST default to user's `country_code` (+20 / +966 / +971 / open).
 - **FR-210**: Emergency-contact phone field MUST accept any international format.
-- **FR-211**: National-ID field, when present (P002 surface), MUST apply country-aware validators: Egypt 14-digit + governorate, KSA Luhn 10, UAE 784-checksum.
+- **FR-211**: National-ID field, when present (P002 surface), MUST apply country-aware validators: Egypt 14-digit + governorate, KSA Luhn 10, UAE 784-checksum. *(As-built: the national-ID field shipped in P001 Personal details without country validators — gaps.md N9.)*
 - **FR-213**: Numeric input MUST accept Latin AND Eastern-Arabic-Indic digits; normalize to Latin at save while preserving user's display preference.
-- **FR-216**: Public emergency page MUST resolve `preferred_language` from token's snapshot first, then `Accept-Language` header second.
-- **FR-218**: Country picker MUST show denied-country rows as disabled with explanatory copy on tap.
+- **FR-216**: Public emergency page MUST resolve `preferred_language` from token's snapshot first, then `Accept-Language` header second. *(As-built bug: public page is hard-coded English — gaps.md N6.)*
+- **FR-218**: Country picker MUST show denied-country rows as disabled with explanatory copy on tap. *(As-built: no sign-up country picker — gaps.md N10.)*
 - **FR-219**: Disclosure copy MUST cite the correct supervisory authority per country: Egypt PDPC, KSA SDAIA (سدايا), UAE Data Office.
 
 **Single Global Account (FR-300..FR-305)**
 
 - **FR-300**: One account per email/sub identity MUST exist globally — no per-country accounts.
 - **FR-301**: Language MUST be changeable at any time without re-authentication.
-- **FR-301a**: System MUST collect date-of-birth at signup, validate the user is ≥18 years old, and soft-block under-18 signups with a localized "Balsm requires a parent/guardian account in P002" waitlist screen. *(Q1, 2026-06-17)*
-- **FR-301b**: System MUST validate the in-app DOB declaration against the cloud-side encrypted DOB on every age-gated action — emergency-card mint, medication add, deletion intake — failing closed if mismatch. *(Q1, 2026-06-17)*
-- **FR-302**: Country change MUST be allowed post-signup and MUST trigger re-auth + re-disclosure. Country change MUST NOT migrate encrypted DOB residency (see FR-049 / Q3).
+- **FR-301a**: System MUST collect date-of-birth at signup, validate the user is ≥18 years old, and soft-block under-18 signups with a localized "Balsm requires a parent/guardian account in P002" waitlist screen. *(Q1, 2026-06-17)* *(**Changed 2026-09-15:** registration ends at the code (balsm_app `45fc414`). DOB is collected in Personal details, and the server soft-blocks under-18 with `422` when a DOB is saved (`SetDobHandler`, `UpdateProfileHandler`). The under-18 screen is reached only from that path.)*
+- **FR-301b**: System MUST validate the in-app DOB declaration against the cloud-side encrypted DOB on every age-gated action — emergency-card mint, medication add, deletion intake — failing closed if mismatch. *(Q1, 2026-06-17)* *(As-built bug: `AgeGate` policy registered but applied to no endpoint, and lets a missing DOB through — gaps.md N3.)*
+- **FR-302**: Country change MUST be allowed post-signup and MUST trigger re-auth + re-disclosure. Country change MUST NOT migrate encrypted DOB residency (see FR-049 / Q3). *(As-built: no live UI calls `PATCH /account/country`, and the endpoint has no re-auth or disclosure gate. Profile's country setting is a local "where are you now" travel setting — gaps.md N10.)*
 - **FR-303**: Handle (when claimed) MUST be portable across all supported countries — same handle survives country change.
 - **FR-304**: Handle uniqueness MUST be enforced globally, not per-country.
 - **FR-305**: Active sessions MUST be unified across countries (a session created in EG persists if user switches to KSA, until revoked).
@@ -463,16 +502,18 @@ A patient who signed up in Egypt later switches their country to Saudi Arabia (r
 - **Egypt-primary launch market**: KSA + UAE supported but launch volume expected concentrated in Egypt.
 - **Existing brand + design assets**: `Balsm-Core/brand/` provides logo, watercolor pattern, color tokens, typography. No new brand work required for P001.
 - **No AI in P001 product surface**: Some AI tooling used during development (this skill) but no in-product AI inference.
-- **Public-route hosting**: Flutter Web public routes (`/emergency/{token}`, `/account/delete`, `/status`) hosted on Firebase Hosting or Cloudflare Pages (decision deferred to deployment phase).
-- **Sentry self-hosted**: AGPL-compatible deployment on Hetzner Frankfurt; not Sentry SaaS.
-- **Resend.com selected as OTP delivery provider** (Q5 clarification, Session 2026-06-16). DPA signed before production launch.
-- **iCloud Drive + Google Drive selected as backup destinations** (Q1 clarification, Session 2026-06-16). Sub-processor disclosures required.
+- **Public-route hosting**: Flutter Web public routes (`/emergency/{token}`, `/account/delete`, `/status`) hosted on Firebase Hosting or Cloudflare Pages (decision deferred to deployment phase). *(**Changed 2026-09-30 → 2026-10-10:** a Cloudflare Worker at `app.balsm.health` serves the web build, which is the **full signed-in app** (balsm_app `docs/web-app.md`) and also hosts the AASA/assetlinks files. Public paths are `/t/{jti}` (alias `/emergency/{jti}`) and `/delete-account` (alias `/account/delete`). The API is `api.balsm.health`, behind Cloudflare. There is no public `/status` web route yet (gaps.md G6).)*
+- **Sentry self-hosted**: AGPL-compatible deployment on Hetzner Frankfurt; not Sentry SaaS. *(Changed: the builds use the existing Sentry SaaS subscription (`Balsm-API-DotNet/docs/ops/hosting-services.md`), PHI-scrubbed. **Added 2026-09-30:** PostHog EU Cloud for product analytics (opt-out, no session replay) and, from 2026-10-11, feature flags. PostHog is a sub-processor to disclose. Both run behind the scrubbed `AnalyticsLogger` facade.)*
+- **Resend.com selected as OTP delivery provider** (Q5 clarification, Session 2026-06-16). DPA signed before production launch. *(As-built: templates live in `Balsm-API-DotNet/src/Balsm.Infrastructure/Auth/`, not `supabase/templates/`.)*
+- **iCloud Drive + Google Drive selected as backup destinations** (Q1 clarification, Session 2026-06-16). Sub-processor disclosures required. *(As-built: neither is offered in the live app yet — gaps.md G5.)*
 
 ---
 
 ## Out of Scope (P001)
 
 Explicit non-goals to prevent scope creep:
+
+> **As-built note (2026-07-24 / 2026-08-13):** the shipped app also contains records, prescriptions, self-report (body map, check-ins), trends and map surfaces. They arrived when the prototype became the live UI (balsm_app `4a354f9`, `4a31521`), and they go beyond this list's P001 boundary. Their requirements belong to their own specs, not to this one. The "Lab results", "Prescription generation" and "Telemedicine" non-goals still hold: nothing is generated or integrated.
 
 - Telemedicine, appointments, encounters
 - Doctor / clinician / pharmacist surfaces

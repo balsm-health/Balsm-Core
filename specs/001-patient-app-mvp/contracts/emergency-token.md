@@ -134,7 +134,13 @@ snake_case, versioned:
   returns ciphertext and never the key.
 - `ciphertext` is capped at 16 KB at mint.
 - Sentry/crash scrubbing MUST strip URL fragments so `#k=` is never captured
-  (see `crash-allowlist.json`).
+  (see `crash-allowlist.json`). *Implementation note (2026-09-30)*: the
+  client enforces this through `redactUrl` (drops query + fragment, masks
+  opaque path segments) applied by every telemetry scrubber and to Sentry's
+  `transaction` / `request.url`; the key allowlist actually applied is
+  `kNonPhiAllowlist` in `balsm_app/packages/balsm_api/lib/src/transport/non_phi_allowlist.dart`,
+  aliased as `kTelemetryAllowlist` in `balsm_app/packages/core/lib/src/telemetry/allowlist.dart`.
+  `crash-allowlist.json` remains the policy spec, not the runtime list.
 - The payload contains identity PHI (name, DOB): it MUST never be logged,
   and decrypted payloads never touch disk on the resolving page.
 
@@ -158,3 +164,18 @@ snake_case, versioned:
   payload: an account that passes the gate can still mint a payload whose
   optional fields are all null. "Empty identity payload mints" and "under-18
   accounts cannot mint" are both true and do not conflict.
+
+## As-built divergences (2026-10-17 — tracked in gaps, contract unchanged)
+
+Checked against `Balsm-API-DotNet/src/Modules/EmergencyQr/` and
+`balsm_app/modules/emergency_card/`:
+
+- The "one active token per user" index (`IX_emergency_qr_token_user_id`,
+  filter `revoked_at IS NULL`) is **not unique**; the invariant holds only
+  through the mint handler revoking prior rows.
+- Mint does not run an age gate (no `AgeGatePolicy`, no `403 AgeGateBlocked`)
+  and does not cap `ciphertext` at 16 KB.
+- `GET /emergency-qr/resolve/{jti}` is not per-IP rate-limited.
+- The QR URL (`/t/{jti}#k=…`), client-minted UUIDv4 jti, envelope `v`/`type`,
+  uniform 404, `Cache-Control: no-store`, `PUT …/ciphertext`, and scan history
+  (`qr_scan_record`) match this contract.
