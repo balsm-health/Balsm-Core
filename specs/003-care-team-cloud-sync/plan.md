@@ -10,6 +10,8 @@
 
 **Spec:** `Balsm-Core/specs/003-care-team-cloud-sync/spec.md`
 
+> **Progress (reviewed 2026-10-17):** all 14 tasks are implemented. A step is ticked when the code, test or commit it produces exists on `Balsm-API-DotNet` `feature/phase-01/mvp` or `balsm_app` `feature/mvp`. For the "run test to verify it fails" steps, the red phase can't be checked after the fact, so they are ticked on the basis that the test exists and passed on 2026-10-17. Where the build departs from a step, an **As built** note under that task says how. Rollout: the app ships with care-team sync **off**, behind feature flags `sync` + `sync_care`, both defaulting to off (`balsm_app/docs/feature-flags.md`). Per-FR status and open items are in `spec.md` §Implementation status.
+
 ## Global Constraints
 
 - API projects target `net10.0`; SDK pinned by `global.json`. Never add a package without adding its version to `Directory.Packages.props`.
@@ -28,8 +30,8 @@ These are input classes the spec implies but that no task's happy-path tests exe
 
 1. **Device clock ahead of real time** — a phone whose clock is set months into the future pushes rows whose `updated_at` beats every later legitimate edit, freezing that row forever. Server MUST assign `updated_at` from server clock and ignore any client-supplied value. *(Task 4)*
 2. **Outbox ordering: upsert then delete for the same id** — draining out of order deletes then re-creates the provider, resurrecting a record the patient removed. Drain MUST be FIFO per `entity_id`. *(Task 10)*
-3. **Replayed upsert of the same id** — a retried push after an ambiguous timeout must not create a duplicate row or bump `updated_at` when nothing changed. Upsert MUST be idempotent on `id`. *(Task 4)*
-4. **Cross-profile and cross-user leakage** — a pull scoped only by `user_id` returns a dependant's providers into the self profile's list. Pull MUST filter on `user_id` AND `health_profile_id`; a request for another user's row MUST answer 404, not 403, so ownership cannot be probed. *(Task 5)*
+3. **Replayed upsert of the same id** — a retried push after an ambiguous timeout must not create a duplicate row or bump `updated_at` when nothing changed. Upsert MUST be idempotent on `id`. *(Task 4)* — **As built 2026-10-17: partly met.** No duplicate row is created (`Upsert_SameIdTwice_IsIdempotent_NoDuplicateRow`). But a replay always re-stamps `updated_at`: `UpsertCareProviderHandler` calls `Overwrite` unconditionally, and fresh GCM nonces make the ciphertext differ every time. Open; see spec Open items.
+4. **Cross-profile and cross-user leakage** — a pull scoped only by `user_id` returns a dependant's providers into the self profile's list. Pull MUST filter on `user_id` AND `health_profile_id`; a request for another user's row MUST answer 404, not 403, so ownership cannot be probed. *(Task 5)* — **Changed 2026-09-24:** the pull filters on `user_id` only, because the device-minted `health_profile_id` differs on a replacement phone (`Balsm-API-DotNet` `8175e7e`). The 404-not-403 rule holds. Separating dependant profiles is an open follow-up before P00X.
 5. **Tombstone resurrection on a stale device** — a device offline for weeks holds a live local row the server has tombstoned; its next drain re-uploads it. Server MUST reject an upsert whose id is tombstoned, and the client MUST apply the tombstone on pull rather than pushing over it. *(Task 11)*
 
 ---
@@ -75,6 +77,8 @@ tests/Modules/Balsm.CareTeam.Tests/
 
 ## Task 1: Field encryption service
 
+> **As built:** `Balsm-API-DotNet` `a68067b`. `src/Balsm.Infrastructure/Encryption/CareTeamEncryptionService.cs`, `tests/Modules/Balsm.CareTeam.Tests/CareProviderEncryptionTests.cs` (7). The test project is in `Balsm.API.slnx`. Not built: key rotation. The envelope carries no key version (spec FR-502, Partial).
+
 **Files:**
 - Create: `src/Balsm.Infrastructure/Encryption/CareTeamEncryptionService.cs`
 - Create: `tests/Modules/Balsm.CareTeam.Tests/Balsm.CareTeam.Tests.csproj`
@@ -85,7 +89,7 @@ tests/Modules/Balsm.CareTeam.Tests/
 - Consumes: nothing.
 - Produces: `CareTeamEncryptionService` with `byte[] Encrypt(string plaintext)`, `string Decrypt(byte[] blob)`, `byte[]? EncryptOptional(string? plaintext)`, `string? DecryptOptional(byte[]? blob)`. Config key `CareTeamEncryption:Key`.
 
-- [ ] **Step 1: Create the test project**
+- [x] **Step 1: Create the test project**
 
 ```bash
 cd ../Balsm-API-DotNet
@@ -96,7 +100,7 @@ cp tests/Modules/Balsm.EmergencyQr.Tests/Balsm.EmergencyQr.Tests.csproj \
 
 Then open the copied `.csproj` and replace every `EmergencyQr` with `CareTeam` in `RootNamespace`, `AssemblyName`, and `ProjectReference` paths. Remove project references to modules this test does not use; keep the references to `Balsm.Infrastructure` and `Balsm.SharedKernel`.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareProviderEncryptionTests.cs`:
 
@@ -176,12 +180,12 @@ public sealed class CareProviderEncryptionTests
 }
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderEncryptionTests`
 Expected: FAIL — `CareTeamEncryptionService` does not exist (compile error CS0246).
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Create `src/Balsm.Infrastructure/Encryption/CareTeamEncryptionService.cs`:
 
@@ -259,7 +263,7 @@ public sealed class CareTeamEncryptionService
 }
 ```
 
-- [ ] **Step 5: Register the service and the test project**
+- [x] **Step 5: Register the service and the test project**
 
 In `src/Balsm.Infrastructure/DependencyInjection.cs`, find where `DobEncryptionService` is registered and add the same registration style beside it:
 
@@ -273,12 +277,12 @@ In `Balsm.API.slnx`, add under the tests folder that already lists `Balsm.Emerge
 <Project Path="tests/Modules/Balsm.CareTeam.Tests/Balsm.CareTeam.Tests.csproj" />
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderEncryptionTests`
 Expected: PASS — 7 tests.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/Balsm.Infrastructure/Encryption/CareTeamEncryptionService.cs \
@@ -294,6 +298,8 @@ independent. FR-502."
 
 ## Task 2: Domain entity
 
+> **As built:** `a5209e7`. `src/Modules/CareTeam/Balsm.CareTeam.Domain/Entities/CareProvider.cs`, `CareTeamErrors.cs`, `tests/Modules/Balsm.CareTeam.Tests/CareProviderEntityTests.cs`.
+
 **Files:**
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Domain/Balsm.CareTeam.Domain.csproj`
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Domain/Entities/CareProvider.cs`
@@ -305,7 +311,7 @@ independent. FR-502."
 - Consumes: `Balsm.SharedKernel.Domain.AggregateRoot`, `BaseEntity` (`Id`, `CreatedAt`, `UpdatedAt`, `IsDeleted`, `DeletedAt`).
 - Produces: `CareProvider.Create(Guid id, Guid userId, Guid healthProfileId, string type, CareProviderFields fields, DateTime createdAt)`, `void Overwrite(string type, CareProviderFields fields)`, `void Tombstone()`. Record `CareProviderFields(byte[] Name, byte[]? Specialty, byte[]? Phone, byte[]? Phone2, byte[]? Email, byte[]? Clinic, byte[]? Address, byte[]? MapUrl, byte[]? Notes)`. Errors `CareTeamErrors.NotFound`, `CareTeamErrors.Tombstoned`, `CareTeamErrors.InvalidType`.
 
-- [ ] **Step 1: Create the project files**
+- [x] **Step 1: Create the project files**
 
 ```bash
 cd ../Balsm-API-DotNet
@@ -327,7 +333,7 @@ public static class AssemblyReference
 }
 ```
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareProviderEntityTests.cs`:
 
@@ -400,12 +406,12 @@ public sealed class CareProviderEntityTests
 }
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderEntityTests`
 Expected: FAIL — `CareProvider` does not exist (CS0246).
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Domain/Entities/CareProvider.cs`:
 
@@ -542,7 +548,7 @@ public static class CareTeamErrors
 }
 ```
 
-- [ ] **Step 5: Add project references and run tests**
+- [x] **Step 5: Add project references and run tests**
 
 In `tests/Modules/Balsm.CareTeam.Tests/Balsm.CareTeam.Tests.csproj`, add:
 
@@ -561,7 +567,7 @@ In `Balsm.API.slnx`, add a folder block mirroring the EmergencyQr one:
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderEntityTests`
 Expected: PASS — 6 tests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/Modules/CareTeam tests/Modules/Balsm.CareTeam.Tests Balsm.API.slnx
@@ -574,6 +580,8 @@ the LWW sync contract; Tombstone() is idempotent (FR-507)."
 ---
 
 ## Task 3: Persistence — DbContext, configuration, migrations
+
+> **As built:** `4b157d5`, plus `8175e7e`, which added the missing `AddScoped<DbContext>` bridge that `MigrationRunner` discovers contexts through; without it the tables were never created. Npgsql migrations are in `Balsm.CareTeam.Infrastructure/Migrations/` and SQLite ones in `Balsm.CareTeam.Infrastructure.Migrations.Sqlite/Migrations/`. Boot is proven by `tests/Balsm.API.IntegrationTests/CareTeamBootstrapTests.cs`.
 
 **Files:**
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/Balsm.CareTeam.Infrastructure.csproj`
@@ -588,7 +596,7 @@ the LWW sync contract; Tombstone() is idempotent (FR-507)."
 - Consumes: `CareProvider`, `CareProviderFields` (Task 2); `BaseDbContext`.
 - Produces: `CareTeamDbContext` with `DbSet<CareProvider> CareProviders`. Table `care_provider`. `AddCareTeamInfrastructure(IConfiguration)`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareProviderPersistenceTests.cs`:
 
@@ -676,12 +684,12 @@ public sealed class CareProviderPersistenceTests : IDisposable
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderPersistenceTests`
 Expected: FAIL — `CareTeamDbContext` does not exist (CS0246).
 
-- [ ] **Step 3: Create the infrastructure project**
+- [x] **Step 3: Create the infrastructure project**
 
 ```bash
 cd ../Balsm-API-DotNet
@@ -692,7 +700,7 @@ cp src/Modules/EmergencyQr/Balsm.EmergencyQr.Infrastructure/Balsm.EmergencyQr.In
 
 Replace `EmergencyQr` with `CareTeam` throughout the copied `.csproj`.
 
-- [ ] **Step 4: Write the DbContext and configuration**
+- [x] **Step 4: Write the DbContext and configuration**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/Data/CareTeamDbContext.cs`:
 
@@ -772,7 +780,7 @@ public sealed class CareProviderConfiguration : IEntityTypeConfiguration<CarePro
 
 > **Note on the query filter:** `BaseDbContext` auto-applies `IsDeleted == false` because this entity maps `IsDeleted`. That is what we want for ordinary reads. The pull handler (Task 4) MUST call `.IgnoreQueryFilters()` so tombstones reach the client.
 
-- [ ] **Step 5: Write the DI registration**
+- [x] **Step 5: Write the DI registration**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/DependencyInjection.cs`:
 
@@ -805,7 +813,7 @@ public static class DependencyInjection
 }
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Add to `tests/Modules/Balsm.CareTeam.Tests/Balsm.CareTeam.Tests.csproj`:
 
@@ -816,7 +824,7 @@ Add to `tests/Modules/Balsm.CareTeam.Tests/Balsm.CareTeam.Tests.csproj`:
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderPersistenceTests`
 Expected: PASS — 3 tests.
 
-- [ ] **Step 7: Generate migrations**
+- [x] **Step 7: Generate migrations**
 
 Create the Sqlite migrations project by copying the EmergencyQr one:
 
@@ -848,7 +856,7 @@ dotnet ef migrations add InitialCareTeamSchema \
 
 Inspect both generated migrations and confirm `care_provider` has the nine `*_ct` columns as `bytea` (Postgres) / `BLOB` (SQLite) and the composite index.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/Modules/CareTeam tests/Modules/Balsm.CareTeam.Tests Balsm.API.slnx
@@ -861,6 +869,8 @@ Composite index on (user_id, health_profile_id, updated_at) for the pull."
 ---
 
 ## Task 4: Commands, queries and handlers
+
+> **As built:** `7fff679`. **Changed 2026-09-24 (`8175e7e`)**: `PullCareProvidersHandler` filters on `user_id` only. `PullCareProvidersQuery.HealthProfileId` is now context for the audit row, not a filter. The planned test `Pull_ScopedToHealthProfile_ExcludesOtherProfiles` was replaced by `Pull_ReturnsRowsStoredUnderADifferentHealthProfileId` and `Pull_NeverReturnsAnotherUsersRows` (`CareProviderSyncTests.cs`).
 
 **Files:**
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Application/` (project, `DependencyInjection.cs`, `AssemblyReference.cs`)
@@ -880,7 +890,7 @@ Composite index on (user_id, health_profile_id, updated_at) for the pull."
   - `PullCareProvidersQuery(Guid UserId, Guid HealthProfileId, DateTime? Since) : IRequest<Result<IReadOnlyList<CareProviderDto>>>`
   - `CareProviderDto(Guid Id, Guid HealthProfileId, string Type, string Name, string? Specialty, string? Phone, string? Phone2, string? Email, string? Clinic, string? Address, string? MapUrl, string? Notes, DateTime CreatedAt, DateTime UpdatedAt, bool IsDeleted)`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareProviderSyncTests.cs`:
 
@@ -1106,12 +1116,12 @@ public sealed class CareProviderSyncTests : IDisposable
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderSyncTests`
 Expected: FAIL — command/query/handler types do not exist (CS0246).
 
-- [ ] **Step 3: Create the Application project and contracts**
+- [x] **Step 3: Create the Application project and contracts**
 
 ```bash
 cd ../Balsm-API-DotNet
@@ -1216,7 +1226,7 @@ public static class DependencyInjection
 }
 ```
 
-- [ ] **Step 4: Write the handlers**
+- [x] **Step 4: Write the handlers**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/Handlers/UpsertCareProviderHandler.cs`:
 
@@ -1361,14 +1371,14 @@ public sealed class PullCareProvidersHandler(CareTeamDbContext db, CareTeamEncry
 }
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Add the Application project reference to the Infrastructure `.csproj` and to the test `.csproj`.
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareProviderSyncTests`
 Expected: PASS — 12 tests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/Modules/CareTeam tests/Modules/Balsm.CareTeam.Tests
@@ -1382,6 +1392,8 @@ pull scoped to (user, profile) and carries tombstones. FR-505..FR-510."
 
 ## Task 5: Controller, routes and app wiring
 
+> **As built:** `548b4c2` and `0f14890`. `[Consumes]` moved from the controller to the upsert action: at controller level, GET and DELETE fell through to the SPA fallback and returned 200. Also added: the anonymous `GET /care-team/health` probe and `tests/Balsm.API.IntegrationTests/CareTeamEndpointTests.cs`. OpenAPI is in `docs/api/openapi/v1/careteam.json` (`4459606`) and `all.json`; Insomnia is in `docs/api/insomnia/care-team.yaml` (`4521e7a`). Program.cs registration: `AddCareTeamModule`, `AddCareTeamInfrastructure`, `AddApplicationPart`.
+
 **Files:**
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Api/Balsm.CareTeam.Api.csproj`
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Api/Controllers/CareTeamController.cs`
@@ -1394,7 +1406,7 @@ pull scoped to (user, profile) and carries tombstones. FR-505..FR-510."
 - Consumes: the three MediatR contracts from Task 4.
 - Produces: `GET /care-team/providers?health_profile_id=&since=`, `POST /care-team/providers`, `DELETE /care-team/providers/{id}`. `AddCareTeamModule()`.
 
-- [ ] **Step 1: Write the controller**
+- [x] **Step 1: Write the controller**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Api/Controllers/CareTeamController.cs`:
 
@@ -1511,7 +1523,7 @@ public static class ModuleRegistration
 }
 ```
 
-- [ ] **Step 2: Wire into Program.cs**
+- [x] **Step 2: Wire into Program.cs**
 
 In `src/Balsm.API/Program.cs`, add after line 325 (`builder.Services.AddPrescriptionModule();`):
 
@@ -1535,7 +1547,7 @@ Add to the `AddApplicationPart` chain after the `Prescription` line:
 
 Add `Balsm.CareTeam.Api` to `src/Balsm.API/Balsm.API.csproj` as a `ProjectReference`, and add all four CareTeam projects to the `Balsm.API.slnx` folder block created in Task 2.
 
-- [ ] **Step 3: Write the failing integration test**
+- [x] **Step 3: Write the failing integration test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareTeamControllerTests.cs`:
 
@@ -1658,7 +1670,7 @@ public sealed class CareTeamControllerTests
 }
 ```
 
-- [ ] **Step 4: Run tests and the full build**
+- [x] **Step 4: Run tests and the full build**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests`
 Expected: PASS — all tests across the four test classes.
@@ -1666,12 +1678,12 @@ Expected: PASS — all tests across the four test classes.
 Run: `dotnet build`
 Expected: succeeds with no new warnings.
 
-- [ ] **Step 5: Add the routes to the OpenAPI snapshot**
+- [x] **Step 5: Add the routes to the OpenAPI snapshot**
 
 Run: `./scripts/generate-openapi.sh`
 Confirm the three `/care-team/*` paths appear in the generated document, then stage it.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/Modules/CareTeam src/Balsm.API tests/Modules/Balsm.CareTeam.Tests Balsm.API.slnx
@@ -1685,6 +1697,8 @@ User id always comes from the token, never the body. Not-owned answers
 
 ## Task 6: Decryption audit log
 
+> **As built:** `6af013c`. `Domain/Entities/CareTeamAuditLog.cs`, migration `CareTeamAuditLog` (both providers), `CareTeamAuditTests` (4).
+
 **Files:**
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Domain/Entities/CareTeamAuditLog.cs`
 - Create: `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/Configuration/CareTeamAuditLogConfiguration.cs`
@@ -1696,7 +1710,7 @@ User id always comes from the token, never the body. Not-owned answers
 - Consumes: `CareTeamDbContext`, `PullCareProvidersHandler` (Tasks 3-4).
 - Produces: `CareTeamAuditLog` entity; `PullCareProvidersQuery` gains `string? Actor, string? SourceIp, string? CorrelationId`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/Modules/Balsm.CareTeam.Tests/CareTeamAuditTests.cs`:
 
@@ -1778,12 +1792,12 @@ public sealed class CareTeamAuditTests : IDisposable
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests --filter CareTeamAuditTests`
 Expected: FAIL — `CareTeamAuditLogs` does not exist, and `PullCareProvidersQuery` takes 3 arguments not 6.
 
-- [ ] **Step 3: Add the entity**
+- [x] **Step 3: Add the entity**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Domain/Entities/CareTeamAuditLog.cs`:
 
@@ -1824,7 +1838,7 @@ public sealed class CareTeamAuditLog : BaseEntity
 }
 ```
 
-- [ ] **Step 4: Add the configuration and DbSet**
+- [x] **Step 4: Add the configuration and DbSet**
 
 Create `src/Modules/CareTeam/Balsm.CareTeam.Infrastructure/Configuration/CareTeamAuditLogConfiguration.cs`:
 
@@ -1869,7 +1883,7 @@ In `CareTeamDbContext.cs`, add beside the existing DbSet:
     public DbSet<CareTeamAuditLog> CareTeamAuditLogs { get; set; } = null!;
 ```
 
-- [ ] **Step 5: Extend the query and handler**
+- [x] **Step 5: Extend the query and handler**
 
 In `PullCareProvidersQuery.cs`, change the record to:
 
@@ -1908,7 +1922,7 @@ In `CareTeamController.Pull`, pass the request context:
                 CorrelationId: HttpContext.TraceIdentifier), ct);
 ```
 
-- [ ] **Step 6: Regenerate migrations and run tests**
+- [x] **Step 6: Regenerate migrations and run tests**
 
 ```bash
 dotnet ef migrations add CareTeamAuditLog \
@@ -1923,7 +1937,7 @@ dotnet ef migrations add CareTeamAuditLog \
 Run: `dotnet test tests/Modules/Balsm.CareTeam.Tests`
 Expected: PASS — all classes including the 2 new audit tests.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/Modules/CareTeam tests/Modules/Balsm.CareTeam.Tests
@@ -1937,6 +1951,8 @@ mirroring the FR-048 pattern for DOB."
 
 ## Task 7: Deletion purge
 
+> **As built:** `db63be3`. `DeletionPurgeJob.PurgeCareTeamAsync` (internal) and `tests/Modules/Balsm.Deletion.Tests/CareTeamPurgeTests.cs` (3).
+
 **Files:**
 - Modify: `src/Modules/Deletion/Balsm.Deletion.Infrastructure/Jobs/DeletionPurgeJob.cs:62-98`
 - Modify: `src/Modules/Deletion/Balsm.Deletion.Infrastructure/Balsm.Deletion.Infrastructure.csproj`
@@ -1946,13 +1962,13 @@ mirroring the FR-048 pattern for DOB."
 - Consumes: `CareTeamDbContext` (Task 3).
 - Produces: nothing new — extends existing purge behavior.
 
-- [ ] **Step 1: Read the existing purge method**
+- [x] **Step 1: Read the existing purge method**
 
 Run: `sed -n '60,110p' src/Modules/Deletion/Balsm.Deletion.Infrastructure/Jobs/DeletionPurgeJob.cs`
 
 Note how `accountDb` is resolved and how the per-user purge loop is shaped. The new code follows exactly that shape — the job hardcodes each context; there is no participant abstraction.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `tests/Modules/Balsm.Deletion.Tests/CareTeamPurgeTests.cs`:
 
@@ -2017,12 +2033,12 @@ public sealed class CareTeamPurgeTests : IDisposable
 }
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `dotnet test tests/Modules/Balsm.Deletion.Tests --filter CareTeamPurgeTests`
 Expected: FAIL — `PurgeCareTeamAsync` does not exist.
 
-- [ ] **Step 4: Implement the purge**
+- [x] **Step 4: Implement the purge**
 
 Add `Balsm.CareTeam.Infrastructure` as a `ProjectReference` to `Balsm.Deletion.Infrastructure.csproj` and to `Balsm.Deletion.Tests.csproj`.
 
@@ -2055,12 +2071,12 @@ In `PurgeAsync`, resolve the context beside the existing ones:
 
 and call `await PurgeCareTeamAsync(careTeamDb, userId, ct);` inside the same per-user loop that already purges account state. Add `using Balsm.CareTeam.Infrastructure.Data;`.
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `dotnet test tests/Modules/Balsm.Deletion.Tests`
 Expected: PASS — existing deletion tests plus the new one.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/Modules/Deletion tests/Modules/Balsm.Deletion.Tests
@@ -2097,6 +2113,8 @@ app/lib/brands/balsm/main_balsm.dart                + sync service wiring
 
 ## Task 8: Local schema — sync columns and outbox
 
+> **As built:** `balsm_app` `b9ddedf`. **Changed 2026-09-24 (`e9bcf01`)**: `sync_outbox` gained `user_id`. The database survives sign-out, so an unscoped drain pushed one patient's rows under the next patient's token. `7727d84` creates the index after the column patch. The local `deleted_at` column is added but unused, because local deletes are hard deletes.
+
 **Files:**
 - Modify: `packages/core/lib/src/db/app_database.dart` (`_phiSchema` list, `beforeOpen` `_ensureColumn` block)
 - Create: `packages/core/lib/src/sync/outbox_entry.dart`
@@ -2111,7 +2129,7 @@ app/lib/brands/balsm/main_balsm.dart                + sync service wiring
   - `class OutboxEntry { final int id; final String entity; final String entityId; final OutboxOp op; final String payload; final DateTime createdAt; final int attempts; }`
   - `class SyncOutboxDao { SyncOutboxDao(AppDatabase db); Future<void> enqueue({required String entity, required String entityId, required OutboxOp op, required String payload}); Future<List<OutboxEntry>> pending({int limit = 100}); Future<void> complete(int id); Future<void> fail(int id, String error); Future<int> pendingCount(); }`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `packages/core/test/sync/sync_outbox_dao_test.dart`:
 
@@ -2183,12 +2201,12 @@ void main() {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd packages/core && fvm flutter test test/sync/sync_outbox_dao_test.dart`
 Expected: FAIL — `SyncOutboxDao` is not defined.
 
-- [ ] **Step 3: Add the schema**
+- [x] **Step 3: Add the schema**
 
 In `packages/core/lib/src/db/app_database.dart`, add to the `_phiSchema` list (after the `care_provider_file` index):
 
@@ -2221,7 +2239,7 @@ In the `beforeOpen` `_ensureColumn` block, add beside the existing `care_provide
           await _ensureColumn('care_provider', 'deleted_at', 'INTEGER');
 ```
 
-- [ ] **Step 4: Write the DAO**
+- [x] **Step 4: Write the DAO**
 
 Create `packages/core/lib/src/sync/outbox_entry.dart`:
 
@@ -2358,12 +2376,12 @@ export 'src/sync/outbox_entry.dart';
 export 'src/sync/sync_outbox_dao.dart';
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `cd packages/core && fvm flutter test test/sync/sync_outbox_dao_test.dart`
 Expected: PASS — 6 tests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add packages/core/lib/src/sync packages/core/lib/core.dart \
@@ -2377,6 +2395,8 @@ resurrection. FR-506/FR-507."
 ---
 
 ## Task 9: API client for `/care-team`
+
+> **As built:** `7aaa34e`. `packages/balsm_api/lib/src/care_team/` (`care_team_api.dart`, `dio_care_team_api.dart`, `requests.dart`, `responses.dart`), test `packages/balsm_api/test/care_team/dio_care_team_api_test.dart` (8). The pull sends `health_profile_id`, which the server ignores as a filter.
 
 **Files:**
 - Modify: `packages/balsm_api/lib/src/api_routes.dart`
@@ -2394,7 +2414,7 @@ resurrection. FR-506/FR-507."
   - `class UpsertCareProviderRequest` with `toJson()`
   - `class CareProviderResponse` with `fromJson()` and fields `id, healthProfileId, type, name, specialty, phone, phone2, email, clinic, address, mapUrl, notes, createdAt, updatedAt, isDeleted`
 
-- [ ] **Step 1: Add the routes**
+- [x] **Step 1: Add the routes**
 
 In `packages/balsm_api/lib/src/api_routes.dart`, add after the Care directory group:
 
@@ -2407,7 +2427,7 @@ In `packages/balsm_api/lib/src/api_routes.dart`, add after the Care directory gr
   static String careTeamProvider(String id) => '$care_team_providers/$id';
 ```
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `packages/balsm_api/test/care_team/dio_care_team_api_test.dart`. Open `packages/balsm_api/test/account/dio_account_api_test.dart` first and copy its `FakeHttpAdapter` setup verbatim — the harness shape must match.
 
@@ -2515,12 +2535,12 @@ void main() {
 }
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `cd packages/balsm_api && fvm flutter test test/care_team/dio_care_team_api_test.dart`
 Expected: FAIL — `CareTeamApi` is not defined.
 
-- [ ] **Step 4: Write the contracts**
+- [x] **Step 4: Write the contracts**
 
 Create `packages/balsm_api/lib/src/care_team/requests.dart`:
 
@@ -2736,12 +2756,12 @@ export 'src/care_team/responses.dart';
 
 > **Check before running:** open `packages/balsm_api/lib/src/transport/envelope.dart` and confirm the list-unwrapping helper is named `unwrapEnvelopeList`. If it is named differently (the care-directory API returns lists — see `dio_care_directory_api.dart` for the exact call), use that name instead in `pull`. Likewise confirm `NetworkManager` exposes `delete`; if not, add it mirroring its `post`.
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `cd packages/balsm_api && fvm flutter test test/care_team/`
 Expected: PASS — 6 tests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add packages/balsm_api/lib/src/care_team packages/balsm_api/lib/src/api_routes.dart \
@@ -2755,6 +2775,8 @@ Delete treats 404 as success — already gone is the wanted outcome."
 
 ## Task 10: Enqueue local writes to the outbox
 
+> **As built:** `84a8ac7`. The target file changed: after the data-source refactor (`73b445a`, `3936300`), enqueue lives in `modules/profile/lib/src/infrastructure/drift/drift_care_providers_data_source.dart`, not in `drift_profile_data_source.dart`. Each entry carries the active `user_id` (`e9bcf01`). Local writes stamp `updated_at` (`733dbaf`).
+
 **Files:**
 - Modify: `modules/profile/lib/src/infrastructure/drift/drift_profile_data_source.dart:449-520`
 - Test: `modules/profile/test/care_team_outbox_test.dart`
@@ -2763,7 +2785,7 @@ Delete treats 404 as success — already gone is the wanted outcome."
 - Consumes: `SyncOutboxDao`, `OutboxOp` (Task 8).
 - Produces: `DriftProfileDataSource` constructor gains optional `SyncOutboxDao? outbox`. When null, behavior is exactly as today — no enqueue.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `modules/profile/test/care_team_outbox_test.dart`:
 
@@ -2849,12 +2871,12 @@ void main() {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd modules/profile && fvm flutter test test/care_team_outbox_test.dart`
 Expected: FAIL — `DriftProfileDataSource` has no `outbox` parameter.
 
-- [ ] **Step 3: Implement the enqueue**
+- [x] **Step 3: Implement the enqueue**
 
 In `drift_profile_data_source.dart`, add the optional dependency to the constructor:
 
@@ -2946,7 +2968,7 @@ At the end of `removeProvider`:
 
 Add `import 'dart:convert';` and the `core` import for `SyncOutboxDao`/`OutboxOp` at the top of the file.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cd modules/profile && fvm flutter test test/care_team_outbox_test.dart`
 Expected: PASS — 5 tests.
@@ -2954,7 +2976,7 @@ Expected: PASS — 5 tests.
 Run: `cd modules/profile && fvm flutter test`
 Expected: PASS — existing `care_provider_test.dart` still green (the outbox is optional).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add modules/profile/lib/src/infrastructure/drift/drift_profile_data_source.dart \
@@ -2969,6 +2991,8 @@ Enqueue order is the write order, so delete never precedes its upsert."
 
 ## Task 11: Sync service — drain and pull
 
+> **As built:** `1f92710`, then fixes. `e9bcf01`: pulled rows map onto the local profile; permanent rejections (409) are dropped instead of jamming the queue; only the active user's entries drain; a pull that changes rows calls `onChanged`; and sync has its own status provider, separate from the Drive backup's. `733dbaf`: a one-time backfill of pre-sync rosters. `4842ef9`: an `enabled` callback. Step 5: there is no `melos run lint-boundaries` script in the repo any more. Boundaries are enforced by `balsm_app/app/test/architecture_test.dart` (8/8 on 2026-10-17), and `modules/profile/pubspec.yaml` already depends on `balsm_api`.
+
 **Files:**
 - Create: `modules/profile/lib/src/infrastructure/sync/care_team_sync_service.dart`
 - Modify: `modules/profile/lib/profile.dart` (export)
@@ -2978,7 +3002,7 @@ Enqueue order is the write order, so delete never precedes its upsert."
 - Consumes: `CareTeamApi` (Task 9), `SyncOutboxDao` (Task 8), `AppDatabase`, `SyncStatusNotifier`.
 - Produces: `class CareTeamSyncService { CareTeamSyncService({required CareTeamApi api, required SyncOutboxDao outbox, required AppDatabase db, required SyncStatusNotifier status}); Future<void> drain(); Future<void> pull(HealthProfileId profileId); Future<void> sync(HealthProfileId profileId); }`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `modules/profile/test/care_team_sync_service_test.dart`:
 
@@ -3174,12 +3198,12 @@ void main() {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd modules/profile && fvm flutter test test/care_team_sync_service_test.dart`
 Expected: FAIL — `CareTeamSyncService` is not defined.
 
-- [ ] **Step 3: Write the service**
+- [x] **Step 3: Write the service**
 
 Create `modules/profile/lib/src/infrastructure/sync/care_team_sync_service.dart`:
 
@@ -3386,17 +3410,17 @@ Add to `modules/profile/lib/profile.dart`:
 export 'src/infrastructure/sync/care_team_sync_service.dart';
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cd modules/profile && fvm flutter test test/care_team_sync_service_test.dart`
 Expected: PASS — 12 tests.
 
-- [ ] **Step 5: Check module boundaries**
+- [x] **Step 5: Check module boundaries**
 
 Run: `melos run lint-boundaries`
 Expected: no new violations. `profile` may depend on `core` and on `balsm_api`; confirm `balsm_api` is already a dependency in `modules/profile/pubspec.yaml` and add it if not.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add modules/profile/lib/src/infrastructure/sync modules/profile/lib/profile.dart \
@@ -3411,6 +3435,8 @@ the outbox so a merge cannot echo back to the server. FR-506..FR-509."
 
 ## Task 12: Wire sync into the app shell
 
+> **As built:** `b5947f8`. Differences from the steps below. The service gets `careTeamSyncStatusProvider`, not `syncStatusProvider` (`e9bcf01`). Sign-in is detected by `ref.listen(currentProfileIdProvider)` in `shell.dart`. The outbox goes to `DriftCareProvidersDataSource`. **Changed 2026-10-09 / 2026-10-11 (`4842ef9`, `f326c3e`, `189c9a4`)**: `enabled:` in `app/lib/brands/balsm/main_balsm.dart` = flags `sync` && `sync_care` (both fall back to off) && the patient's `careCloudSync` switch. Pull-to-refresh is offered only when the flags are on. Foreground refreshes the flags before it syncs. **Rollout: off by default.** Tests: `app/test/care_team_sync_wiring_test.dart`, `app/test/storage_sync_test.dart`.
+
 **Files:**
 - Modify: `app/lib/brands/balsm/main_balsm.dart:145-176`
 - Modify: `modules/profile/lib/src/infrastructure/drift/drift_profile_data_source.dart` (provider override site — find where `profileDataSourceProvider` is constructed)
@@ -3420,7 +3446,7 @@ the outbox so a merge cannot echo back to the server. FR-506..FR-509."
 - Consumes: `CareTeamSyncService` (Task 11), `DioCareTeamApi` (Task 9), `SyncOutboxDao` (Task 8).
 - Produces: `careTeamSyncServiceProvider`; sync triggered on sign-in, on app foreground, and on pull-to-refresh in `CareTeamScreen`.
 
-- [ ] **Step 1: Add the provider**
+- [x] **Step 1: Add the provider**
 
 In `modules/profile/lib/src/infrastructure/sync/care_team_sync_service.dart`, append:
 
@@ -3433,7 +3459,7 @@ final careTeamSyncServiceProvider = Provider<CareTeamSyncService>(
 
 Add `import 'package:flutter_riverpod/flutter_riverpod.dart';`.
 
-- [ ] **Step 2: Wire it in bootstrap**
+- [x] **Step 2: Wire it in bootstrap**
 
 In `app/lib/brands/balsm/main_balsm.dart`, add to the overrides list beside the backup wiring (after the `restoreServiceProvider` override at line ~171):
 
@@ -3458,7 +3484,7 @@ Find the existing `profileDataSourceProvider` construction (grep `DriftProfileDa
 
 > **Check before writing:** confirm the exact provider names `networkManagerProvider` and `appDatabaseProvider` by grepping `packages/core/lib/src/network/api_providers.dart` and `packages/core/lib/src/db/`. Use whatever they are actually called.
 
-- [ ] **Step 3: Trigger sync on sign-in and foreground**
+- [x] **Step 3: Trigger sync on sign-in and foreground**
 
 In the app shell (`app/lib/balsm_app/shell.dart`), find the existing `WidgetsBindingObserver` / lifecycle handling. If there is none, add one to the shell's state:
 
@@ -3485,7 +3511,7 @@ In `app/lib/balsm_app/screens/care_team_screen.dart`, wrap the roster list in a 
         },
 ```
 
-- [ ] **Step 4: Write the wiring test**
+- [x] **Step 4: Write the wiring test**
 
 Create `app/test/care_team_sync_wiring_test.dart`:
 
@@ -3507,7 +3533,7 @@ void main() {
 
 Add the `flutter_riverpod` import for `ProviderContainer`.
 
-- [ ] **Step 5: Run the app test suite**
+- [x] **Step 5: Run the app test suite**
 
 Run: `cd app && fvm flutter test`
 Expected: PASS — including existing `care_team_test.dart`.
@@ -3515,7 +3541,7 @@ Expected: PASS — including existing `care_team_test.dart`.
 Run: `melos run analyze`
 Expected: no new issues.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add app/lib modules/profile/lib app/test/care_team_sync_wiring_test.dart
@@ -3528,6 +3554,8 @@ Runs alongside the Drive blob backup rather than replacing it."
 
 ## Task 13: Deletion pre-confirm copy
 
+> **As built:** `balsm_app` `ed5d24e`. The live screen is `modules/deletion/lib/src/presentation/screens/delete_account_screen.dart`, whose `_deleted`/`_wiped` lists are constants in the screen rather than i69n keys. The test is `modules/deletion/test/delete_account_disclosure_test.dart`, not `app/test/deletion_preconfirm_test.dart`.
+
 **Files:**
 - Modify: `app/lib/balsm_app/i18n/strings.json` and `strings_ar.json` (deletion pre-confirm keys)
 - Modify: the deletion pre-confirm screen (grep `FR-031` or the deletion screen under `app/lib/balsm_app/screens/`)
@@ -3537,13 +3565,13 @@ Runs alongside the Drive blob backup rather than replacing it."
 - Consumes: nothing from earlier tasks.
 - Produces: nothing consumed later. Pure copy + compliance change (FR-513).
 
-- [ ] **Step 1: Locate the screen and its strings**
+- [x] **Step 1: Locate the screen and its strings**
 
 Run: `grep -rn "FR-031\|pre-confirm\|preConfirm" app/lib modules/deletion/lib --include="*.dart" | head -20`
 
 Identify the widget that renders the three lists ("deleted now (cloud)", "wiped from this phone", "retained 2 years") and the i69n keys behind them.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `app/test/deletion_preconfirm_test.dart`. Model it on the existing widget tests in `app/test/` — copy the pump/harness helper from `care_team_test.dart` so the theme and localization wiring match.
 
@@ -3573,12 +3601,12 @@ void main() {
 
 Add `pumpDeletionPreConfirm` as a local helper in the test file, following the harness used by `app/test/care_team_test.dart`.
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `cd app && fvm flutter test test/deletion_preconfirm_test.dart`
 Expected: FAIL — care team appears only in the device list.
 
-- [ ] **Step 4: Update the strings and the screen**
+- [x] **Step 4: Update the strings and the screen**
 
 Add the care-team line to the cloud list's i69n bundle entry in `strings.json`, and the Arabic equivalent in `strings_ar.json`. Add `Key('deletion.cloudList')` and `Key('deletion.deviceList')` to the two list widgets if they do not already carry keys.
 
@@ -3588,12 +3616,12 @@ Then regenerate:
 cd app && fvm dart run build_runner build --delete-conflicting-outputs
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `cd app && fvm flutter test test/deletion_preconfirm_test.dart`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add app/lib/balsm_app/i18n app/lib/balsm_app/screens app/test/deletion_preconfirm_test.dart
@@ -3609,6 +3637,8 @@ exhaustive list was inaccurate as written. FR-513."
 
 ## Task 14: Amend the constitution
 
+> **As built:** Balsm-Core `b8a9337`. `architecture/decisions/ADR-10-amendment-care-team.md`, the PHI-posture row in `architecture/bounded-contexts/personal-health.md`, RR-005 in `docs/compliance-risks.md`, and `checklists/requirements.md`. The contact-import follow-up was recorded in `d87921c`.
+
 **Files:**
 - Modify: `architecture/bounded-contexts/personal-health.md:9`
 - Modify: wherever ADR-10 is defined (grep `ADR-10` and find the canonical ADR text; if the ADRs live outside this repo, record the amendment in `architecture/decisions/` and link it)
@@ -3619,7 +3649,7 @@ exhaustive list was inaccurate as written. FR-513."
 - Consumes: nothing.
 - Produces: the written record FR-514/FR-515 require. No code.
 
-- [ ] **Step 1: Amend the PHI posture line**
+- [x] **Step 1: Amend the PHI posture line**
 
 In `architecture/bounded-contexts/personal-health.md`, replace line 9's PHI posture cell:
 
@@ -3627,7 +3657,7 @@ In `architecture/bounded-contexts/personal-health.md`, replace line 9's PHI post
 | **PHI posture** | Full PHI on device (SQLCipher drift) + optional user-owned Drive/iCloud sync. Balsm servers hold two PHI categories only: (1) `date_of_birth`, pgcrypto-encrypted + audit-logged (FR-047/FR-048); (2) the patient's **care team** — `care_provider` rows, AES-256-GCM field-encrypted per column and audit-logged on every decryption (FR-502/FR-504, spec 003). Everything else — records, medications, dose history, check-ins, allergies, conditions, emergency contacts — remains device-only. UAE rows on UAE-resident Supabase per FR-049. |
 ```
 
-- [ ] **Step 2: Amend ADR-10**
+- [x] **Step 2: Amend ADR-10**
 
 Run: `grep -rn "ADR-10" --include="*.md" . | grep -iv "plane\|checklist" | head`
 
@@ -3635,17 +3665,17 @@ Locate the canonical ADR-10 statement ("PHI never on Supabase"). Append an amend
 
 If no canonical ADR file exists in this repo, create `architecture/decisions/ADR-10-amendment-care-team.md` with that content and link it from `personal-health.md`.
 
-- [ ] **Step 3: Record the compliance risk**
+- [x] **Step 3: Record the compliance risk**
 
 In `docs/compliance-risks.md`, add a row in the same shape as the existing `RR-001`:
 
 - **RR-00N** — Balsm now processes health data (care team) as controller in every FR-049 jurisdiction. DPIA refresh required before GA. App-store data-safety declarations for iOS and Android must be updated to declare health-data collection and linkage to identity (FR-515). Marketing copy asserting "Balsm servers hold zero PHI" must be corrected.
 
-- [ ] **Step 4: Write the requirements checklist**
+- [x] **Step 4: Write the requirements checklist**
 
 Create `specs/003-care-team-cloud-sync/checklists/requirements.md` mapping every FR-500..FR-515 to the task that implements it and the test that proves it. Use `specs/002-patient-app-security-hardening/checklists/requirements.md` as the format template.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add architecture docs specs/003-care-team-cloud-sync
@@ -3667,13 +3697,13 @@ FR-514/FR-515."
 | FR-500 | 3, 8, 11 | FR-508 | 4, 11 |
 | FR-501 | 10, 11 | FR-509 | 12 |
 | FR-502 | 1, 3 | FR-510 | 4, 5 |
-| FR-503 | 3 | FR-511 | 3 (per-country provisioning via `CloudDatabase` config) |
+| FR-503 | 3 | FR-511 | 3 (per-country provisioning via `CloudDatabase` config) — **not delivered**: no FR-049 routing exists in the .NET backend (RR-005) |
 | FR-504 | 6 | FR-512 | 7 |
 | FR-505 | 2, 4 | FR-513 | 13 |
 | FR-506 | 8, 10, 11 | FR-514 | 14 |
 | FR-507 | 2, 4, 11 | FR-515 | 14 |
 
-**Review Focus coverage:** (1) server clock → Task 4 `Upsert_UsesServerClockForUpdatedAt_NotClientCreatedAt`; (2) outbox ordering → Task 10 `upsert then delete of one id stay in that order` + Task 11 `drain stops at the first failure so order is preserved`; (3) replayed upsert → Task 4 `Upsert_SameIdTwice_IsIdempotent_NoDuplicateRow`; (4) cross-profile/cross-user → Task 4 `Pull_ScopedToHealthProfile_ExcludesOtherProfiles` + `Delete_AnotherUsersId_ReturnsNotFound`, Task 5 `Delete_NotOwned_Returns404`; (5) tombstone resurrection → Task 4 `Upsert_OnTombstonedId_ReturnsTombstonedError` + Task 11 `applying a pulled tombstone does not enqueue an outbound delete`.
+**Review Focus coverage:** (1) server clock → Task 4 `Upsert_UsesServerClockForUpdatedAt_NotClientCreatedAt`; (2) outbox ordering → Task 10 `upsert then delete of one id stay in that order` + Task 11 `drain stops at the first failure so order is preserved`; (3) replayed upsert → Task 4 `Upsert_SameIdTwice_IsIdempotent_NoDuplicateRow`; (4) cross-profile/cross-user → Task 4 `Pull_ScopedToHealthProfile_ExcludesOtherProfiles` (*replaced 2026-09-24 by `Pull_NeverReturnsAnotherUsersRows` + `Pull_ReturnsRowsStoredUnderADifferentHealthProfileId`*) + `Delete_AnotherUsersId_ReturnsNotFound`, Task 5 `Delete_NotOwned_Returns404`; (5) tombstone resurrection → Task 4 `Upsert_OnTombstonedId_ReturnsTombstonedError` + Task 11 `applying a pulled tombstone does not enqueue an outbound delete` (*as built: "applies a tombstone as a local delete" + "merging never enqueues an outbound write"*).
 
 **Known verification points flagged inline** (each is a one-line grep the implementer runs before writing that block, not a placeholder): the envelope list-unwrap helper name in Task 9; the `key_value` table shape in Task 11; `networkManagerProvider` / `appDatabaseProvider` names in Task 12; the deletion pre-confirm widget location in Task 13. These are named existing symbols whose exact spelling I did not read; the surrounding code is complete.
 

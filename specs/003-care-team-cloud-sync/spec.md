@@ -2,7 +2,8 @@
 
 **Feature Branch**: `003-care-team-cloud-sync`
 **Created**: 2026-09-23
-**Status**: Draft
+**Status**: Implemented, shipped dark — API and app code merged; app-side sync gated OFF by default behind feature flags `sync` + `sync_care` (as of 2026-10-17). 11 of 16 FRs Done, 3 Partial, 2 Not started — see [Implementation status](#implementation-status-2026-10-17).
+**Last reviewed**: 2026-10-17
 **Input**: Directive — "care team should be synced to the balsm cloud API database, and stored in cloud database and the local database."
 
 > **Why a new feature and not an edit to 001**: P001 shipped `care_provider` as on-device-only PHI (`balsm_app/packages/core/lib/src/db/app_database.dart:248`, `modules/profile/lib/src/domain/entities/care_provider.dart:6`). Those tasks are `[x]`. Adding a cloud mirror is a new capability plus a constitution amendment, not a correction to 001 — it gets its own spec → plan → tasks → implement cycle.
@@ -89,6 +90,7 @@ A patient deletes their account. The pre-confirm screen tells them, truthfully, 
 - **FR-508**: Pull MUST be incremental via an `updated_at` cursor. Merge MUST be last-writer-wins per row, compared on `updated_at`: a pulled row overwrites the local row only when its `updated_at` is strictly newer. Insert-only union-by-PK is insufficient because `updateProvider` exists — an edit on device A must reach device B.
 - **FR-509**: Pull MUST run on sign-in, on app foreground, and on explicit user refresh.
 - **FR-510**: Sync MUST be scoped to the signed-in `user_id` and partitioned by `health_profile_id`, so a dependant profile's roster stays separate (P00X profile-switching).
+  - *Changed 2026-09-24*: the pull is partitioned by `user_id` only. `health_profile_id` is minted on-device (`ensureSelfHealthProfile`), so a replacement phone has a different one and a profile-filtered pull returned zero rows. Rows still carry `health_profile_id`; the client maps pulled rows onto its local profile. Dependant-profile separation is an open follow-up that MUST land before P00X (`Balsm-API-DotNet` commit `8175e7e`, `balsm_app` commit `e9bcf01`).
 
 **Lifecycle + compliance (FR-511..FR-515)**
 
@@ -137,9 +139,12 @@ New module `src/Modules/CareTeam/`, mirroring the `Account` module layout (Domai
 
 | Route | Purpose |
 |---|---|
-| `GET /care-team/providers?since=<iso8601>` | Incremental pull; returns live rows and tombstones since the cursor |
+| `GET /care-team/providers?since=<iso8601>` | Incremental pull; returns live rows and tombstones since the cursor. *As built*: also takes `health_profile_id`, used for the audit row only, not as a filter (FR-510 change) |
 | `POST /care-team/providers` | Upsert one provider (idempotent on `id`) |
 | `DELETE /care-team/providers/{id}` | Tombstone |
+| `GET /care-team/health` | *Added in build*: anonymous module liveness probe |
+
+As-built status codes: `200` upsert · `204` delete · `404` unknown **or** not-owned (indistinguishable) · `409` tombstoned id · `422` invalid `type`. OpenAPI: `Balsm-API-DotNet/docs/api/openapi/v1/careteam.json`; Insomnia: `Balsm-API-DotNet/docs/api/insomnia/care-team.yaml`.
 
 Routes registered in `packages/balsm_api/lib/src/api_routes.dart` under a `_care_team` group. Client surface at `packages/balsm_api/lib/src/care_team/` (api, dio impl, requests, responses), following the `account` and `disclosure` modules.
 
@@ -164,7 +169,7 @@ Routes registered in `packages/balsm_api/lib/src/api_routes.dart` under a `_care
 - Live push (websockets, FCM-triggered pull). Pull is on sign-in / foreground / manual refresh.
 - Provider-side visibility — no clinician reads this data; it stays patient-scoped.
 - Retiring the Drive/iCloud blob backup.
-- Edit-a-provider capability.
+- ~~Edit-a-provider capability.~~ *Changed 2026-09-23*: edit shipped with the design port (`balsm_app` commit `0030979`; `AddCareProviderSheet(provider: …)` in `balsm_app/app/lib/balsm_app/screens/care_team_screen.dart`, test `balsm_app/app/test/care_team_edit_test.dart`). Edits enqueue an `upsert` like any other write, which FR-508's LWW already assumed.
 
 ---
 
@@ -186,3 +191,50 @@ Routes registered in `packages/balsm_api/lib/src/api_routes.dart` under a `_care
 | Regulatory surface | Health data on Balsm infrastructure expands obligations under the jurisdictions tracked in `spec.md` §compliance (EG PDPL, KSA PDPL, UAE). A DPIA refresh is likely required and is not costed here. |
 | Key management | A second field-encryption key to provision, rotate, and back up. Loss of key = loss of every patient's cloud roster (local copies survive). |
 | Clock skew | `created_at` comes from the device clock and is untrusted; `updated_at` is server-assigned so the sync cursor stays monotonic. |
+
+---
+
+## Implementation status (2026-10-17)
+
+Verified against `Balsm-API-DotNet` branch `feature/phase-01/mvp` and `balsm_app` branch `feature/mvp` (release 0.1.0, unreleased). On 2026-10-17 these suites passed: `Balsm.CareTeam.Tests` (45), `Balsm.Deletion.Tests` filtered to `CareTeamPurge` (3); `balsm_app` profile sync/outbox/import tests (57), `packages/core` `sync_outbox_dao_test.dart` (9), app `care_team_sync_wiring_test.dart` + `care_import_sheet_test.dart` + `storage_sync_test.dart` (38), `modules/deletion` `delete_account_disclosure_test.dart` (2), `packages/balsm_api` `test/care_team` (8), app `architecture_test.dart` (8).
+
+### Rollout state
+
+- **API**: the `CareTeam` module is built, registered and migrated on boot (`Balsm-API-DotNet/src/Balsm.API/Program.cs` — `AddCareTeamModule`, `AddCareTeamInfrastructure`; `tests/Balsm.API.IntegrationTests/CareTeamBootstrapTests.cs`). It needs `CareTeamEncryption__Key` (`docker-compose.yml`, `.env.staging.example`). This review did not check whether any deployed environment has the key set.
+- **App**: sync ships **off**. `balsm_app` commit `f326c3e` (2026-10-11) stopped the mirror for every account, because only a provider's text synced and attachments stayed on the device, so a second device showed providers with their attachments missing. Commit `189c9a4` (2026-10-11) replaced that hard-coded switch with feature flags: a type syncs only when the master `sync` flag **and** `sync_care` are on, and every sync flag falls back to **off** (`balsm_app/docs/feature-flags.md`, `balsm_app/app/lib/balsm_app/flags.dart`). The CHANGELOG for 0.1.0 says "Care-team sync to Balsm Cloud is off."
+- With the flags on, the patient's own switch applies on top (`careCloudSync`, on by default; `balsm_app` commit `4842ef9`, `app/lib/balsm_app/prefs.dart`, `screens/storage_sheet.dart`). Gate wiring: `enabled:` in `balsm_app/app/lib/brands/balsm/main_balsm.dart`.
+- While sync is off, local writes keep going into `sync_outbox`, so turning sync back on sends what was held. Rows already on the server are left in place.
+
+### Per-FR status
+
+| FR | Status | Evidence / gap |
+|---|---|---|
+| FR-500 | Done (gated off) | Cloud: `Balsm-API-DotNet/src/Modules/CareTeam/`. Local: `care_provider` in `balsm_app/packages/core/lib/src/db/app_database.dart`. Converged by `balsm_app/modules/profile/lib/src/infrastructure/sync/care_team_sync_service.dart`. Off in release 0.1.0 (see Rollout state). |
+| FR-501 | Done | `DriftCareProvidersDataSource` writes locally and then enqueues. Sync is fire-and-forget from the shell. Tests: `modules/profile/test/care_team_outbox_test.dart`. |
+| FR-502 | Partial | AES-256-GCM over the nine columns under `CareTeamEncryption:Key`, separate from the DOB key: `Balsm-API-DotNet/src/Balsm.Infrastructure/Encryption/CareTeamEncryptionService.cs`, `CareProviderEncryptionTests`. **Gap**: no key rotation. The envelope is `nonce‖tag‖ciphertext` with no key id or version, and the service holds one key, so the annual rotation required by FR-047 cannot be done without a re-encryption job. |
+| FR-503 | Done | `Configuration/CareProviderConfiguration.cs`. The migration has `type`, ids and timestamps in plaintext. |
+| FR-504 | Done | `Domain/Entities/CareTeamAuditLog.cs`, written in `Handlers/PullCareProvidersHandler.cs` (actor, source IP, correlation id, row count, timestamp). Tests: `CareTeamAuditTests` (4). |
+| FR-505 | Done | `CareProvider.Create` takes the client id. Upsert is idempotent on `id`. Tests: `CareProviderEntityTests`, `Upsert_SameIdTwice_IsIdempotent_NoDuplicateRow`. |
+| FR-506 | Partial | Durable `sync_outbox`, scoped by `user_id`, survives restart: `balsm_app/packages/core/lib/src/sync/sync_outbox_dao.dart`. Permanent rejections (409/4xx) are dropped; retryable ones stop the drain to keep order (`e9bcf01`). Pre-sync rosters are backfilled once (`733dbaf`). **Gap**: no trigger on connectivity change. A queued change is retried only at the next sign-in, foreground, pull-to-refresh or sync-switch toggle, not "on reconnect" (US2 AS2). Nothing drains right after a local write either. |
+| FR-507 | Done | Server tombstone plus a refusal to upsert a tombstoned id (`UpsertCareProviderHandler`, `409`). The client applies a pulled tombstone as a local delete. Tests: `Upsert_OnTombstonedId_ReturnsTombstonedError`, `Pull_IncludesTombstones`, "applies a tombstone as a local delete", "a 409 is dropped and the drain continues". Local deletes are hard deletes, so the local `deleted_at` column is added but unused. |
+| FR-508 | Done | Exclusive `since` cursor on server `updated_at` (`PullCareProvidersHandler`) and row-level LWW (`CareTeamSyncService._merge`). Local writes stamp `updated_at` (`733dbaf`). |
+| FR-509 | Done (gated off) | Sign-in and profile switch: `ref.listen(currentProfileIdProvider)` in `balsm_app/app/lib/balsm_app/shell.dart`. Foreground: `didChangeAppLifecycleState` (refreshes flags first). Manual: `onRefresh` in `screens/care_team_screen.dart`, shown only when the flags are on. Test: `app/test/care_team_sync_wiring_test.dart`. |
+| FR-510 | Partial | *Changed 2026-09-24*: the partition is `user_id` only (see the FR-510 note above). User isolation holds, and a not-owned id answers 404 (`Pull_NeverReturnsAnotherUsersRows`, `Delete_AnotherUsersId_ReturnsNotFound`). **Gap**: no separation of dependant-profile rosters. Must land before P00X. |
+| FR-511 | Not started | No FR-049 residency routing exists in the .NET backend. All care-team rows are EU-resident (RR-003/RR-005). |
+| FR-512 | Done | `DeletionPurgeJob.PurgeCareTeamAsync` hard-deletes live rows, tombstones and the audit trail (`Balsm-API-DotNet/src/Modules/Deletion/Balsm.Deletion.Infrastructure/Jobs/DeletionPurgeJob.cs`). Tests: `CareTeamPurgeTests` (3). |
+| FR-513 | Done | `_deleted` includes "Care team (cloud copy)" and `_wiped` includes "Care team" in `balsm_app/modules/deletion/lib/src/presentation/screens/delete_account_screen.dart`. Test: `modules/deletion/test/delete_account_disclosure_test.dart`. |
+| FR-514 | Done | `architecture/decisions/ADR-10-amendment-care-team.md`; the PHI posture row in `architecture/bounded-contexts/personal-health.md` (Balsm-Core `b8a9337`). |
+| FR-515 | Not started | Filing task owned by compliance (RR-005). Neither store's data-safety declaration nor the marketing copy has been updated. With the sync flags off, no care-team data reaches Balsm in release 0.1.0, but this MUST be done before `sync_care` is turned on. |
+
+**Counts**: Done 11 (2 of them gated off), Partial 3, Not started 2.
+
+### Open items
+
+1. **In-app copy contradicts the rollout state.** `care_import_note` ("Care-team records sync to your Balsm account…") and `care_add_note` ("Your care team syncs to your Balsm account.") in `balsm_app/app/lib/balsm_app/i18n/strings.i69n.jsonc` are shown unconditionally (`screens/care_import_sheet.dart`, `screens/care_team_screen.dart`). With the sync flags off by default, the same screen's pill reads "this device only". The copy needs to follow `cloudSyncOn(DataCategory.care, …)`.
+2. **Key rotation (FR-502).** The envelope has no key version. See the FR table.
+3. **Reconnect trigger (FR-506 / US2 AS2).** No connectivity listener drives `CareTeamSyncService`.
+4. **Dependant-profile partition (FR-510).** Needs a server-side notion of a health profile before P00X.
+5. **A replayed upsert bumps `updated_at`** (plan Review Focus 3). `UpsertCareProviderHandler` always calls `Overwrite`, and `Encrypt` uses a fresh nonce, so a retried push always counts as a change and re-stamps the row. No duplicate row is created (that part of Review Focus 3 holds), but an identical replay is not a no-op. It costs an extra pull, plus an audit row on other devices.
+6. **Cloud copy outlives an opt-out.** Turning off the patient switch, or the global flag, leaves the server rows in place (deliberate per `4842ef9`/`f326c3e`). Only account deletion removes them. Whether the patient needs a "remove my cloud copy" action is a compliance call, tied to RR-005 and FR-515.
+7. **Attachments.** The mirror was switched off because attachments don't follow (`f326c3e`). Object storage for `care_provider_file` is still out of scope, so this blocks turning `sync_care` on in production as much as FR-515 does.
+8. **FR-511 / FR-515 / DPIA.** As above. Gates GA of the mirror, not the code.
