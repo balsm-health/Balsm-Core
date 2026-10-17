@@ -2,6 +2,7 @@
 
 **Branch**: `000-local-server-foundation` (planning performed from `main` per the user's standing override) | **Date**: 2026-05-30 | **Spec**: [spec.md](./spec.md)
 **Input**: Feature specification from `/specs/000-local-server-foundation/spec.md` and the live state of `Balsm-API-DotNet`.
+**Status**: Partially implemented (audited 2026-10-17): 89 / 173 tasks done; FRs: 8 done, 16 partial. See [§Implementation Status](#implementation-status-2026-10-17) and [spec.md §Implementation Status](./spec.md#implementation-status-2026-10-17).
 
 ## Summary
 
@@ -14,7 +15,7 @@ Phase 0 extends the existing `Balsm-API-DotNet` repository, which is already pas
 - **Supervisor (in-process)**: `Balsm.Supervisor` ships `FirstRunService` (browser-opening BackgroundService that writes a sentinel and currently invokes `https://localhost:<httpsPort>/admin/setup`), `MdnsService` (`Makaretu.Dns.Multicast 0.27.0`, registers `_balsm._tcp.local.` + responds to `<MdnsHostname>.local` A-queries), `CloudflareTunnelService` (FR-013 Public mode), `NetworkDiscoveryService`, `ConnectionInfoService`, `ServerStatusService` (status payload + mode-switch that rewrites `appsettings.Production.json`), `SelfUpdateService`, `FederationService` + `FileFederationStore`, `SyncService`. Auth: `AdminAuthService` with **PBKDF2 100k iterations**, 5-fail / 15-min lockout (matches Constitution §II); `AdminSessionService` + cookie `balsm_admin_session`; `FileCredentialStore` JSON file. Middleware: `AdminSetupRedirectMiddleware`, `AdminAuthMiddleware` (whitelists `/api/v1/admin/auth/{setup,login,status}`), `FederationAuthMiddleware`. Public-facing surface lives under `/api/v1/admin/*` and is cookie-authenticated; setup/login/status are exempted.
 - **Existing endpoints in scope**: `Balsm.API.Controllers.HealthController` (`/api/v1/health`), `VersionController` (`/api/v1/version`); `Balsm.Supervisor.Controllers` provides `Auth`, `Connect`, `Control`, `FederationAdmin`, `Federation`, `Network`, `Status`, `Tunnel`, `Update` (all `/api/v1/admin/*`). `Modules.Identity.Api.Controllers.UsersController` has a placeholder `/api/v1/users/ping`. `Modules.Entity.Api.Controllers/` is empty.
 - **Cross-platform packaging**: `packaging/windows/{install.ps1, install-standalone.ps1, start.bat, uninstall*.ps1}`; `packaging/macos/{build-pkg.sh, com.balsm.api.plist, com.balsm.supervisor.plist, scripts/}` (produces a `.pkg` shipped inside a `.dmg`); `packaging/linux/{balsm-api.service, balsm-supervisor.service, build-deb.sh, debian/}`.
-- **Admin SPA**: `admin-ui/` (React 19 + Vite + TypeScript) with `App.tsx`, `api.ts`, `pages/{SetupPage, LoginPage, DashboardPage}`, `components/{StatusCard, ModeCard, NetworkCard, FederationCard, TunnelCard, UpdateCard, SettingsCard}`. Build output is copied to `Balsm.API/wwwroot/admin/` and served as static files (verified in `Program.cs` `UseStaticFiles` + `MapFallbackToFile`).
+- **Admin SPA**: `admin-ui/` (React 19 + Vite + TypeScript) with `App.tsx`, `api.ts`, `pages/{SetupPage, LoginPage, DashboardPage}`, `components/{StatusCard, ModeCard, NetworkCard, FederationCard, TunnelCard, UpdateCard, SettingsCard}`. Build output is copied to `Balsm.API/wwwroot/admin/` and served as static files (verified in `Program.cs` `UseStaticFiles` + `MapFallbackToFile`). *Changed 2026-10-17 (code since `19f371c`, 2026-06-06): the SPA is served at the host root (`RequestPath = ""`), not under `/admin`, through `UseStaticFiles` + `MapFallback`. The API is also reachable at `api.<host>`, and the SPA calls it cross-origin with `credentials: 'include'`.*
 - **Central package pinning** (`Directory.Packages.props`): MediatR 14.1.0, FluentValidation 12.1.1, EF Core 10.0.5 (Sqlite + Postgres providers), Serilog 10.0.0, `Microsoft.Extensions.Hosting.{WindowsServices, Systemd}` 10.0.0, `Makaretu.Dns.Multicast 0.27.0`, xUnit 2.9.3, FluentAssertions 8.3.0.
 
 The delta required by the spec is therefore: (1) fill the empty Entity + Identity Domain / Application layers with the Workspace, EntityRoot, EntityType, Branch, AdminUserMirror aggregates/entities + the Identity-owned `LockoutRecord`, and the CQRS handlers + validators + controllers (commands are intent-revealing and mutate only via aggregate methods); (2) add cross-cutting `Balsm.Infrastructure.{Lifecycle, Backup, Audit, Operations, Localization}` namespaces + an `AuditSaveChangesInterceptor` + a `MigrationGateMiddleware` + WAL PRAGMA wiring in `DatabaseServiceExtensions`; (3) extend `AdminAuthService` from PBKDF2 to Argon2id (lazy migration on next login) and add a one-time recovery code surface (recovery-code material is credential-file state managed by a Supervisor `RecoveryCodeService` — NOT a domain aggregate; Identity & Access is a Generic subdomain and stays lightweight per Constitution Principle IV); (4) add system-tray UI cards / pages (Entities, Backups, Audit, Recovery) to `admin-ui/` plus i18n bundles for English + Arabic with RTL; (5) wire two new hosted services (`BackupScheduler`, `AuditRetentionJob`) into the existing `AddSharedInfrastructure` registration.
@@ -264,3 +265,49 @@ Balsm-API-DotNet/
 | macOS uses `.pkg` (Constitution §VIII says `.dmg`) | The existing `packaging/macos/build-pkg.sh` produces a `.pkg` that runs `pkgbuild`-style postinstall scripts to load both LaunchDaemons — only `.pkg` can register `launchd` plists at install time; `.dmg` is a disk-image wrapper, not an installer | Switching to a pure `.dmg` (drag-to-install) would force the operator to manually run a shell script to `launchctl bootstrap` the daemons, breaking FR-002's "without user intervention". The current convention is to ship the `.pkg` inside a `.dmg` for the user-facing distribution image; spec wording was updated to match |
 
 Admin UI is React (`admin-ui/`) — not a deviation, scope of "four Flutter apps" excludes the server-resident admin SPA.
+
+## Implementation Status (2026-10-17)
+
+Audited against `Balsm-API-DotNet` branch `feature/phase-01/mvp`. Task-level evidence is in
+[tasks.md](./tasks.md); FR/SC status and the open security list are in
+[spec.md §Implementation Status](./spec.md#implementation-status-2026-10-17).
+
+### Delivered as planned (high level)
+
+- Single-process Standalone host, with Supervisor in-process and the admin portal behind `AdminPortal:Enabled`.
+- `ReadinessGate` + `MigrationRunner` + `MigrationGateMiddleware`.
+- WAL PRAGMAs (`src/Balsm.Infrastructure/Configuration/SqlitePragmaInterceptor.cs`).
+- Argon2id hashing with lazy PBKDF2 upgrade.
+- Recovery-code endpoints; HTTP 423 lockout response.
+- Workspace / EntityRoot / Branch / EntityType aggregates, repositories, migrations and controllers.
+- mDNS instance naming, TXT records and re-broadcast on IP change.
+- Online backup, scheduler, restore orchestrator (partial), audit retention job (partial).
+- Backups / Audit / Mode / Logs admin pages; wizard with locale and recovery-code steps.
+
+### Changed (code deliberately differs from this plan)
+
+- *Changed 2026-10-17*: the admin SPA is served at the host root (`https://<host>:5051/`), not at `/admin` (see the Summary note and spec FR-003).
+- *Changed 2026-10-17*: `MigrationRunner` aborts startup on a failed migration or an unreachable database, instead of staying up returning 503. This still meets FR-010's "refuse to serve" (see the comments in `src/Balsm.Infrastructure/Lifecycle/MigrationRunner.cs`).
+- *Changed 2026-10-17*: `MigrationGateMiddleware` also passes the `/openapi` and `/scalar` metadata routes during cold boot, because they need no database.
+- *Changed 2026-10-17*: mode switching is `GET/PUT /api/v1/admin/mode` (`AdminModeController`, `1fab8b2`), and entities/branches gained reactivate endpoints. Both already appear in `contracts/http-admin-api.yaml`.
+- *Changed 2026-10-17*: the `AdminPortal:Enabled` kill switch (`d932550`, 2026-07-22) removes the whole Supervisor/admin surface from cloud runs. This is an addition.
+- *Changed 2026-10-17*: wire JSON is snake_case (`8868f88`, 2026-07-18). The SPA was not updated in lockstep, so this is an open regression (see spec).
+
+### Not delivered / drifted (still open; plan text above is the target)
+
+- **Operations naming**: the code ships `Balsm.Infrastructure/Platform/` with `PlatformDbContext`, schema `platform`, and `LockoutRecord` inside it. The `Operations`/`ops` naming and the Identity-owned `LockoutRecord` in this plan are still the target.
+- **`Localization/`** and **`Supervisor/Tray/`** namespaces do not exist. **`ITunnelProvider`** / **`NullTunnelProvider`** do not exist: `TunnelController` depends on `CloudflareTunnelService` directly.
+- **i18n**: `react-i18next`/`i18next` are installed but unused. Strings are inline EN/AR literals. Either adopt the bundles (T066–T070) or amend the plan; no decision is recorded.
+- **Entity SPA** (`EntityManagementPage`, `EntityCard`, `BranchListCard`) was deleted in `e9d8a7a` (2026-06-06) with no rationale; `admin-ui/src/api.ts` entity clients point at non-existent routes.
+- **CLI**: only `status` / `version` / `logs`. Backup, restore, verify, admin reset, mode and audit export are missing.
+- **Security constraints in §Technical Context that the code does not meet yet**:
+  - HTTP `:5050` → 307-only, plus HSTS
+  - Cookie `Secure` + `X-Balsm-Csrf`
+  - Forwarded-header client IP in Public mode
+  - Backup encryption at rest + 0700 directory
+  - Credential-file ACL / atomic write
+  - Serilog auth-path redaction test
+
+  These constraints stand as written.
+- **Session idle timeout**: `AdminSessionService` uses a fixed 8 h, not `ServerConfig.session_idle_minutes` (default 30).
+- **Tests**: no Vitest/Playwright suite (`admin-ui/tests/` absent). No backup/restore/audit or recovery-code integration tests. Entity tests are handler-level on real SQLite (`tests/Balsm.API.Tests/Entity/`), not `WebApplicationFactory`.

@@ -2,6 +2,16 @@
 
 **Spec**: [spec.md](./spec.md) | **Plan**: [plan.md](./plan.md) | **Date**: 2026-05-30
 
+> **Implementation status 2026-10-17** (`Balsm-API-DotNet` branch `feature/phase-01/mvp`; paths repo-relative):
+> - **Ops store naming drift (open)**: A.6–A.11 shipped in `src/Balsm.Infrastructure/Platform/PlatformDbContext.cs`, schema `platform` (not `Operations` / `ops`). Tables: `ServerConfigs`, `BackupFiles`, `AuditLogs`, `AuditArchives`, `MigrationStateRecords`, plus `LockoutRecords`. Migration: `src/Balsm.Infrastructure/Migrations/Platform/20260530171419_InitialPlatformSchema.cs`. A.11 `LockoutRecord` lives there, not in `identity`, and no code reads or writes it.
+> - **A.1–A.4** are implemented in `src/Modules/Entity/` (Workspace singleton via `SingletonKey` unique index; three seeded entity types; soft-delete filter). Domain events are defined but not raised. `WorkspaceStatus` is in `src/Balsm.SharedKernel/Domain/WorkspaceStatus.cs`.
+> - **A.5 `AdminUserMirror`**: table exists (`identity` schema), but the index is a filtered unique on `Id`, not a single-active-row cap, and no code writes the table.
+> - **A.6 `AuditLog`**: `Sequence` has no SQLite value generator (`INTEGER NOT NULL`, no autoincrement), so inserts may fail on SQLite (unverified). There are no append-only triggers, and the retention job soft-deletes rows instead of deleting them.
+> - **A.8 `BackupFile`**: plaintext `.db` files; no encryption at rest; retention flips `IsDeleted` and leaves the files on disk.
+> - **A.9**: `MigrationStateRecord` table exists, but no code writes it.
+> - **A.10**: all 13 keys are seeded (`src/Balsm.Infrastructure/Platform/PlatformSeedData.cs`). `session_idle_minutes` and `lockout_*` are not read by code; the session timeout is a fixed 8 h.
+> - **B. `AdminCredentials`**: has `passwordHashAlgorithm`, the four recovery-code fields, and an extra `locale`. **`backupKeyBase64` is absent.** `recoveryCodeHash` is an unsalted SHA-256 (base64), not Argon2id. The file is mode 0600 on Unix, but writes are not atomic and Windows gets no ACL.
+
 The data model is split across two stores that already exist in `Balsm-API-DotNet`:
 
 1. **SQLite domain database** (`balsm.db`) accessed via per-module EF Core DbContexts (`EntityDbContext`, `IdentityDbContext`, plus the new schemas owned by `Balsm.Infrastructure.{Audit, Backup, Lifecycle, Operations}` — `Operations` (EF schema `ops`) holds local-server operational state and is deliberately not named "Platform", which canonically denotes the Platform *plane* per `architecture/bounded-contexts/README.md`). All domain aggregates derive from `Balsm.SharedKernel.Domain.AggregateRoot`, which itself derives from `BaseEntity`. `BaseEntity` (existing, do not edit unless noted) defines:

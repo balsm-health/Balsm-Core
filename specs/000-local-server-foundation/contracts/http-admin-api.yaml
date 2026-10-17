@@ -1,3 +1,17 @@
+# Implementation status 2026-10-17 (Balsm-API-DotNet, branch feature/phase-01/mvp).
+# This contract is unchanged; these are the known drifts in the implementation, all still open:
+#  - POST /admin/entities/{id}/branches is served as POST /api/v1/admin/branches
+#    (src/Modules/Entity/Balsm.Entity.Api/Controllers/BranchesController.cs).
+#  - PATCH /admin/workspace is PATCH /api/v1/admin/workspace/{id}; name + locale only, no slug change.
+#  - POST /admin/entity-types is not implemented (GET only).
+#  - /admin/auth/setup has no setup_token gate; /admin/auth/recovery/use takes no email.
+#  - /admin/users/me returns 404, because AdminUserMirror is never populated.
+#  - /server-info "mode" reports DeploymentMode, and Public-mode redaction is missing.
+#  - No Idempotency-Key handling on backup/restore. Responses are not wrapped in the
+#    data/error + meta envelope.
+#  - Wire JSON is snake_case since 2026-07-18 (8868f88).
+#  - Extra endpoints not in this contract: /api/v1/admin/logs/{files,tail,download},
+#    PUT /api/v1/admin/auth/me/locale, GET /api/v1/admin/auth/me, POST /api/v1/admin/auth/change-password.
 openapi: 3.1.0
 info:
   title: Balsm Local Server — Admin API (Phase 0)

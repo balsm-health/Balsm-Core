@@ -2,6 +2,15 @@
 
 **Spec**: [spec.md](./spec.md) | **Plan**: [plan.md](./plan.md) | **Date**: 2026-05-30
 
+> **Implementation status 2026-10-17**: this walkthrough has never been run end to end (T164), and several steps cannot pass yet:
+> - **Step 3**: the admin SPA has no entity/branch screens; use the HTTP API.
+> - **Step 4**: there is no CLI backup or restore, and after a panel restore the server stays at 503 until it is restarted manually.
+> - **Step 5**: there is no CLI `admin reset-password`, and recovery does not clear an active lockout.
+> - **Step 6**: the advertised service type is `_http._tcp`, not `_balsm._tcp`.
+> - **Step 7**: most actions are not audited, and there is no CLI `audit export`.
+>
+> The admin panel is served at the host root (`https://localhost:5051/`), and packaged installers default to port 5000/5001, not 5050/5051. See [spec.md §Implementation Status](./spec.md#implementation-status-2026-10-17).
+
 **Routing conventions**: All HTTP endpoints referenced below follow [`architecture/routing-best-practices.md`](../../architecture/routing-best-practices.md): standard response envelope, `X-Request-ID` tracing, and status codes from the reference table (200/201/400/404/409/412/422/429/503).
 
 **API subdomains**: The local server maps to `local.balsm.health` (`https://local.balsm.health/v1/...`) when reachable on the LAN or via Public mode. In Standalone development mode all endpoints are at `https://localhost:5051/api/v1/...`. The cloud API subdomain `api.balsm.health` is reserved for future SaaS phases. See [`architecture/subdomain-route-mapping.md`](../../architecture/subdomain-route-mapping.md).

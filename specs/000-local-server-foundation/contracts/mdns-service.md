@@ -1,5 +1,9 @@
 # Contract: mDNS Service Advertisement (FR-008)
 
+> **Implementation status 2026-10-17** (`Balsm-API-DotNet/src/Balsm.Supervisor/Services/MdnsService.cs`):
+> - **Matches**: the instance names (`balsm-setup-<id>`, `balsm-<slug>`), all TXT keys, the A-record responder (which also answers `balsm.local` / `api.<host>`), and the debounced restart on `NetworkAddressChanged`.
+> - **Drifts (open)**: the service type is `_http._tcp`, not `_balsm._tcp`. The advertised port is 5050 (HTTP), not 5051. The short id comes from `SupervisorOptions.ServerId`, not `ServerInstanceId`. **Standalone/local mode does not suppress the broadcast** (only `Supervisor:EnableMdns=false` does). The HTTP 5050 listener serves the full API in Standalone, not 307-only.
+
 Implemented by `Balsm.Supervisor.Services.MdnsService` (already exists) using `Makaretu.Dns.Multicast 0.27.0` (pinned in `Directory.Packages.props`). This contract documents the wire-level expectations the implementation must continue to satisfy.
 
 ## Service type

@@ -1,5 +1,7 @@
 # Contract: `balsm` CLI (Phase 0 surface)
 
+> **Implementation status 2026-10-17**: `Balsm-API-DotNet/src/Balsm.Supervisor/Cli/CliRouter.cs` (invoked from `src/Balsm.API/Program.cs` before the web host starts) implements only `status`, `version` and `logs` (the last is not in this contract). `backup`, `backup list`, `db restore`, `db verify`, `admin reset-password`, `mode`, `audit export` and `audit tail` are recognised but exit with a usage error. The tray icon (`Supervisor/Tray/`) does not exist. `LocalOsTrustMiddleware` currently gives requirements (a) only. It does not meet (b), (c), (d) or the 24 h rotation: the compare is not constant-time, there is no route allowlist, forwarded headers are not rejected, and the token is issued once at startup. These remain open security work; the contract is unchanged.
+
 **Routing conventions**: The HTTP endpoints this CLI calls follow [`architecture/routing-best-practices.md`](../../architecture/routing-best-practices.md) — all responses include `X-Request-ID` for tracing, use the standard response envelope, and return status codes consistent with the routing conventions.
 
 The `balsm` CLI ships in the same self-contained installer as the single Standalone process (`Balsm.API` with `Balsm.Supervisor` loaded as a library). It is the **secondary** management surface (admin panel is primary). All write commands MUST emit an audit log entry (FR-016) with `actor = cli:<command-name>`.

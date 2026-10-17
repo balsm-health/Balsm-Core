@@ -4,6 +4,8 @@
 **Created**: 2026-05-29  
 **Feature**: [spec.md](../spec.md)
 
+> **Implementation status 2026-10-17**: this checklist covers spec quality only. Implementation status (8/24 FRs done, 16 partial; 89/173 tasks done) is in [spec.md §Implementation Status](../spec.md#implementation-status-2026-10-17).
+
 ## Content Quality
 
 - [x] No implementation details (languages, frameworks, APIs)

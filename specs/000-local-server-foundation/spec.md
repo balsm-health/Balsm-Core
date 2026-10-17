@@ -2,7 +2,7 @@
 
 **Feature Branch**: `000-local-server-foundation`  
 **Created**: 2026-05-29  
-**Status**: Draft  
+**Status**: Partially implemented (audited 2026-10-17): 8 of 24 FRs done, 16 partial, 0 not started. See [Implementation Status](#implementation-status-2026-10-17)  
 **Phase**: P000 — Foundation Gate (blocks all .NET phases P001–P021)
 
 ---
@@ -192,6 +192,11 @@ All API endpoints defined in this spec follow the conventions documented in [`ar
   `Balsm-API-DotNet` Kestrel configuration), with the admin panel exposed at
   `https://localhost:5051/admin` using a locally-issued self-signed certificate after
   installation. Server MUST NOT bind to privileged ports (<1024) by default.
+  *Changed 2026-10-17 (code since `19f371c`, 2026-06-06; see `Balsm-API-DotNet/src/Balsm.API/Program.cs`
+  comments): the admin SPA is served at the host root (`https://localhost:5051/`, `https://balsm.local/`),
+  not under `/admin`, and the API is also reachable at `api.<host>` (e.g. `api.balsm.local`). Deep
+  links such as `/admin/setup` still resolve through the SPA fallback. The port defaults and the
+  no-privileged-port rule are unchanged.*
 
 - **FR-004**: On first launch (no admin account present), the server MUST redirect all admin panel
   UI requests to a first-run wizard; the wizard MUST be the only accessible UI until completed.
@@ -387,3 +392,80 @@ Egypt PDPL Law 151/2020. No PHI is collected at this phase.
   can discover the server and reach its first-run wizard.
 - The admin panel is the primary management interface; a CLI is a secondary interface for
   scripting and recovery scenarios (e.g., backup/restore).
+
+---
+
+## Implementation Status (2026-10-17)
+
+Audited against `Balsm-API-DotNet` branch `feature/phase-01/mvp`. Code paths are relative to the
+`Balsm-API-DotNet/` repo root. Task-level evidence is in [tasks.md](./tasks.md): 89 / 173 tasks done.
+The requirements text above is unchanged except for the dated FR-003 note. Where the code falls
+short of a requirement, the gap is listed here as open work, and no security requirement has been
+relaxed to match the code.
+
+**Summary**: 8 FRs done, 16 partial, 0 not started (24 FRs including the lettered sub-requirements).
+SC: 1 met, 6 partial or unverified, 1 not met.
+
+### Functional requirements
+
+| FR | Status | Evidence / gap |
+|----|--------|----------------|
+| FR-001 | Partial | Self-contained single-file publish: `scripts/publish-standalone.sh`, `scripts/publish-all.sh`. macOS `.pkg`: `packaging/macos/build-pkg.sh`. Linux `.deb`: `packaging/linux/build-deb.sh`. **No Windows `.msi`**: Windows ships PowerShell installers (`packaging/windows/install*.ps1`). SC-001 not measured. |
+| FR-002 | Done | `UseWindowsService()` + `UseSystemd()` in `src/Balsm.API/Program.cs`. Windows: `sc.exe create … start= auto`. macOS: `packaging/macos/com.balsm.api.plist` (RunAtLoad/KeepAlive). Linux: `packaging/linux/balsm-api.service` + `systemctl enable` in `debian/postinst`. |
+| FR-003 | Partial | Kestrel binds HTTP `:5050` + HTTPS `port+1` with a self-signed cert (`src/Balsm.Supervisor/Security/CertificateService.cs`); dev defaults are 5050/5051 in `src/Balsm.API/appsettings.json`. **The packaged installers write `:5000`** (HTTPS 5001) in `packaging/linux/debian/postinst`, `packaging/macos/scripts/postinstall` and `packaging/windows/install*.ps1`. The admin SPA is at the host root (see the *Changed 2026-10-17* note on FR-003). |
+| FR-004 | Done | The SPA shows only the wizard until setup completes (`admin-ui/src/App.tsx`). `src/Balsm.Supervisor/Middleware/AdminAuthMiddleware.cs` returns 403 "Setup required" on every `/api/v1/admin/*` route until then. `/api/v1/health` and `/api/v1/server-info` bypass every gate. |
+| FR-005 | Done | `CreateWorkspaceCommandHandler` returns `Workspace.AlreadyExists` (409); the DB enforces it with the `SingletonKey` unique index in `WorkspaceConfiguration.cs`. Covered by `tests/Balsm.API.Tests/Entity/WorkspaceHandlerTests.cs`. |
+| FR-006 | Partial | Entity CRUD + deactivate/reactivate (soft-delete) live in `src/Modules/Entity/`. Entity types are a seeded table (no schema change needed to extend), but `EntityTypesController` exposes **GET only**, so there is no API to add a type. The SPA has no entity screens: they were deleted in `e9d8a7a`, and `admin-ui/src/api.ts` entity clients target non-existent `/api/v1/entities` routes. |
+| FR-007 | Done | `Branch` aggregate (name, address, city, governorate, phone; soft-delete) and `BranchesController` (DELETE returns 405). Phone format is not validated. |
+| FR-008 | Partial | `src/Balsm.Supervisor/Services/MdnsService.cs` advertises the pre-setup/post-setup instance names with the full TXT set, and re-broadcasts on IP change. **Drift**: the service type is `_http._tcp` on port 5050, not the contract's `_balsm._tcp` on HTTPS 5051. **Not suppressed in local (Standalone) mode**: only `Supervisor:EnableMdns` gates it. The 5 s visibility target was never measured. |
+| FR-009 | Partial | `HealthController` returns version/uptime/ready. `ServerInfoController` returns version, workspace_name, certificate_sha256 and uptime, but `mode` comes from `DeploymentMode` (`Standalone`), not the operating mode (local/network/public). |
+| FR-010 | Done | `src/Balsm.Infrastructure/Lifecycle/MigrationRunner.cs` migrates every registered `DbContext` behind `ReadinessGate` + `MigrationGateMiddleware` (503). No `EnsureCreated` anywhere in `src/`. On a failed migration the process aborts startup instead of staying up returning 503, which still meets "refuse to serve" (behavior chosen in the `MigrationRunner` comments). |
+| FR-010a | Partial | `MigrationRecoveryService` only stamps orphaned `MigrationStateRecord` rows, and nothing writes those rows. Recovery in practice relies on EF Core's transactional migrations. |
+| FR-011 | Partial | `SqliteOnlineBackupService` (online backup API + SHA-256) behind `POST /api/v1/admin/backups` and the Backups page. **No CLI** (`balsm backup` is unhandled in `src/Balsm.Supervisor/Cli/CliRouter.cs`). The 30 s / 1 GB target was never measured. |
+| FR-011a | Partial | `BackupScheduler` (NCrontab, `backup_cron` / `backup_retention`, editable via `PUT /backups/schedule`). **Retention only soft-deletes rows; files stay on disk.** The cron is evaluated in UTC, not server-local time. Failures are only logged: no dashboard surfacing, no audit entry. |
+| FR-011b | Partial | Panel restore with the `RESTORE` confirmation; `RestoreOrchestrator` checks SHA-256 and runs `integrity_check` + `foreign_key_check`, then calls `File.Replace` with a `.rollback` copy. **Missing**: CLI `balsm db restore`; the audit entry; application-state restart (the gate stays closed and the server keeps returning 503 until an external restart that nothing triggers); preserving audit rows newer than the backup; handling WAL/SHM side files. |
+| FR-012 | Partial | `src/Balsm.Infrastructure/Lifecycle/StartupTimingObserver.cs` warns past the 10 s budget; a dev cold start measured about 0.8 s (`84dfcd9`). Not measured on minimum-spec hardware. |
+| FR-013 | Partial | `PUT /api/v1/admin/mode` (`ModeController`) → `ServerStatusService.SwitchModeAsync` rewrites config, audits `ModeChanged` and calls `StopApplication()`. The Public mode tunnel is `CloudflareTunnelService` + `tunnel-registry/`. Code calls the modes `local/network/public`. **Gaps**: no step-up re-auth for Public; the systemd unit (`Restart=on-failure`) and the Windows `sc.exe failure` actions do not restart a clean exit, so the automatic restart probably works only on macOS (`KeepAlive`). |
+| FR-014 | Partial | `balsm status` CLI (`src/Balsm.Supervisor/Cli/StatusCommand.cs`). **No tray / menu-bar icon** (`Supervisor/Tray/` does not exist). |
+| FR-015 | Done | Global `IsDeleted` filter in `BaseDbContext`. No `Remove`/`ExecuteDelete` in the Entity/Identity modules. Branch DELETE returns 405; entities deactivate via POST. |
+| FR-016 | Partial (mostly missing) | The `AuditLogs` table, `IAuditLogWriter` and `AuditContext` exist, but only the mode change writes a row. `AuditSaveChangesInterceptor` is attached only to `PlatformDbContext` and runs after EF has accepted the changes, so entity CRUD is probably not audited. Auth, backup, restore and recovery events are not audited. `Actor` is never populated for admin requests. Append-only is not enforced (no triggers). On SQLite, the `Sequence` column has no value generator, so inserts may fail (unverified). |
+| FR-016a | Partial | `AuditRetentionJob` + `AuditExportSink` (JSONL, fsync, SHA-256, `AuditArchive` row). It **soft-deletes (UPDATEs) rows** instead of deleting them, hard-codes the `backups/` path, and probably fails computing the SHA-256 while the `FileShare.None` writer is still open (unverified). The retention setting is editable (`PUT /audit/retention`). |
+| FR-017 | Partial | Done: Argon2id hashing with lazy PBKDF2 upgrade (`src/Balsm.Supervisor/Auth/`); 5-failure / 15-min account lockout persisted in the credential file; HTTP 423. **Open**: the session idle timeout is a hard-coded **8 h**, not a configurable 30 min (`AdminSessionService.cs`); rate limiting is in-memory and covers `/auth/login` only, not setup or recovery; TLS 1.2+ is not pinned explicitly (OS defaults). |
+| FR-018 | Done | A single file-backed credential; `SetupAsync` and `POST /auth/setup` reject a second setup, and no endpoint creates an admin. The DB-level mirror cap (T058) is ineffective, but nothing depends on it. |
+| FR-018a | Partial | Recovery code generated at the end of the wizard, shown once, consumed via `POST /auth/recovery/use`, and all sessions invalidated afterwards. **Open**: the code is stored as an **unsalted SHA-256** (the requirement says salted hash); no email binding; **lockout is not cleared**; no audit entry; no fresh-code prompt on next login; **CLI `balsm admin reset-password` is missing**. |
+| FR-019 | Done | EN/AR with RTL (`document.documentElement.dir` in `admin-ui/src/App.tsx`), a locale step in the wizard, and the locale persisted per admin (`AdminCredentials.Locale`, `PUT /auth/me/locale`). Strings are inline EN/AR literals, not the i18next bundles in the plan (T066–T070). |
+
+### Success criteria
+
+| SC | Status | Evidence / gap |
+|----|--------|----------------|
+| SC-001 | Not verified | No recorded install runs (T164). The Windows path is not an `.msi`. |
+| SC-002 | Partial | Startup timing observer exists; the only measurement is a dev cold start of about 0.8 s. |
+| SC-003 | Not verified | The entity/branch UI is missing, so the "first entity with one branch" path cannot be done in the panel. |
+| SC-004 | Partial | mDNS broadcasts work, but the service type differs from the contract and timing was never measured. |
+| SC-005 | Partial | Backup works; restore is incomplete (FR-011b); no timing data. |
+| SC-006 | Partial | `tests/Balsm.API.Tests/Entity/SqliteConcurrentReadTests.cs` checks 50 concurrent WAL readers once each. That is not the 60 s, ≥10 rps per connection, p95 < 100 ms workload. |
+| SC-007 | Met | `MigrationRunner` + `MigrationGateMiddleware` (FR-010). |
+| SC-008 | Not met | Soft-delete holds, but audit coverage is far from 100% (FR-016). |
+
+### Open security items (none waived)
+
+1. **Setup hijack**: no non-loopback `setup_token` gate on `POST /api/v1/admin/auth/setup` (T055/T055a). In Network mode, any LAN host can claim a fresh server.
+2. **Cleartext HTTP**: in Standalone the `:5050` listener serves the full admin API; no HTTPS redirect, no HSTS (T038a). The session cookie is `Secure` only on HTTPS requests (T038b).
+3. **No CSRF header defense** (`X-Balsm-Csrf`) in `AdminAuthMiddleware` or the SPA (T038b, T075).
+4. **Local CLI token bypass is too broad**: `src/Balsm.Supervisor/Middleware/LocalOsTrustMiddleware.cs` grants full admin access (restore and mode included) for any loopback request carrying the token. The comparison is not constant-time, there is no route allowlist, tunnel-forwarded requests are not rejected, and the token never rotates (T155/T156).
+5. **Public mode**: no client-IP handling via forwarded headers (T038c); no step-up re-auth on switching to Public (T126); `server-info` does not redact in Public mode (T036).
+6. **Recovery code**: unsalted hash, no email binding, lockout not cleared, not audited (T046/T047). CLI reset path is missing (T076).
+7. **Session idle timeout**: 8 h hard-coded instead of a configurable 30 min (FR-017).
+8. **Backups and audit archives are plaintext**: no AES-256-GCM at rest, and the backup directory is not 0700 (T127/T129).
+9. **Audit log is not append-only, and most events are missing** (FR-016, T028/T028a).
+10. **Credential file**: no atomic write, no Windows ACL, no startup permission check (T043a).
+
+### Other notable gaps / drift
+
+- **Likely SPA/API JSON casing regression**: `8868f88` (2026-07-18) switched the API to snake_case request/response JSON, and its commit message asks for the SPA to be checked. The SPA still sends and reads camelCase multi-word fields (`recoveryCode`, `newPassword`, `confirmPhrase`, `retentionYears`, `setupComplete`, `lockoutRemaining`, …), so restore, recovery and setup-status handling probably break. Needs runtime verification.
+- **Naming**: the ops store is `src/Balsm.Infrastructure/Platform/` → `PlatformDbContext` (schema `platform`), with `LockoutRecord` inside it (unused). The 2026-07-11 `Operations`/`ops` rename, and moving `LockoutRecord` to Identity, are still open.
+- **Entity module DDD gaps**: no FluentValidation validators; domain events are defined but never raised; no `ChangeSlug` / `ChangeWorkspaceSlugCommand`; no paging; no `CreateEntityTypeCommand`.
+- **`AdminUserMirror` is never populated**, so `GET /api/v1/admin/users/me` returns 404 (T062).
+- **CLI**: only `status`, `version` and `logs` exist (`src/Balsm.Supervisor/Cli/CliRouter.cs`). `docs/backup-and-restore.md` describes the HTTP API as the only management surface. The spec still requires CLI backup, restore and reset; that requirement is not relaxed.
+- **Additions beyond the spec** (kept): the `AdminPortal:Enabled` kill switch, which removes the whole admin surface on cloud runs (`d932550`); the `/api/v1/admin/logs` endpoints plus the Logs page; reactivate endpoints for entities and branches (`1fab8b2`, already in the contract).
