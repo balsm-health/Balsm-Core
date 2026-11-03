@@ -25,7 +25,7 @@ ADR-10 makes data ownership architectural: the same word carries different meani
 
 | # | Context | Plane | Classification | Phases | Canvas |
 |---|---------|-------|----------------|--------|--------|
-| 1 | Personal Health | Consumer | **Core** | P001, P002, P021 | [personal-health.md](./personal-health.md) |
+| 1 | Personal Health | Consumer | **Core** | P001, P002, P003, P003b, P021 | [personal-health.md](./personal-health.md) |
 | 2 | Provider Directory | Consumer | Supporting | P003, P016, P017 | [provider-directory.md](./provider-directory.md) |
 | 3 | Entity Management | Provider | Supporting | P000, P005, P014 | [entity-management.md](./entity-management.md) |
 | 4 | Inventory | Provider | Supporting | P006 | [inventory.md](./inventory.md) |
@@ -217,6 +217,7 @@ In tree: libs under `packages/` — `core` (`shared-kernel`), `balsm_api` (`infr
 |---|---|
 | `auth`, `sessions`, `account`, `deletion`, `disclosure`, `geofence_block` | Identity & Access |
 | `profile`, `medications`, `emergency_card`, `records` | Personal Health |
+| `family`, `vaccinations`, `pregnancy` (planned, P003b) | Personal Health |
 | `app/` (composition root) | `app-shell` (orchestration, not a context) |
 
 The former `modules/home` was folded into `app/` (2026-07-11): it was presentation-only cross-context glue (greeting, onboarding nudges, locale refresh) with no domain — app-shell's job, not a context.
@@ -237,6 +238,7 @@ The former `modules/home` was folded into `app/` (2026-07-11): it was presentati
 | P001 | Identity & Access, Personal Health |
 | P002 | Personal Health |
 | P003 | Provider Directory, Personal Health (family profiles → Identity & Access guardianship) |
+| P003b | Personal Health (on-device dependent profiles, pregnancy, growth, vaccinations UI) |
 | P004 | Identity & Access |
 | P005 | Entity Management (+ cross-cutting L10n) |
 | P006 | Inventory |

@@ -66,7 +66,7 @@ Problems whose solution differentiates Balsm. Deepest modeling, best effort, ric
 
 - **Problem:** People cannot carry, control, or share their own health information; emergencies happen with zero medical context available.
 - **Why Core:** The emergency card / lock-screen QR is the viral hook (P001 scored 15/15); patient-owned storage (ADR-10) is the privacy story competitors cannot cheaply copy.
-- **Phases:** P001, P002, P003 (family), P021 (triage, PROs)
+- **Phases:** P001, P002, P003 (family), P003b (mother & child), P021 (triage, PROs)
 - **Context(s):** [Personal Health](./bounded-contexts/personal-health.md)
 
 #### 2. Clinical Care Documentation ★

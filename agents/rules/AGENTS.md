@@ -63,7 +63,7 @@ Balsm is a healthcare platform consisting of multiple repositories:
 - a module that exists in code but not in `architecture/` (or vice versa where the phase is active) is an architecture defect — surface it, do not silently extend it
 - the codebase uses DDD with 20 canonical bounded contexts (+2 provisional), organized by data-ownership plane (ADR-10) — respect their boundaries; full canvases in [`architecture/bounded-contexts/`](../../architecture/bounded-contexts/README.md):
   - *Consumer plane (patient-owned PHI):*
-  - **Personal Health** (Core) — HealthProfile, TimelineEntry, VaccinationRecord, MedicationSchedule, DoseEvent, EmergencyCardSnapshot, EmergencyToken, RecordDocument
+  - **Personal Health** (Core) — HealthProfile, TimelineEntry, VaccinationRecord, MedicationSchedule, DoseEvent, EmergencyCardSnapshot, EmergencyToken, RecordDocument, Pregnancy, PregnancyItem, GrowthEntry (P003b; prenatal and dependent profiles are HealthProfile kinds)
   - **Provider Directory** — ProviderListing, CatalogProjection
   - *Provider plane (entity-owned data):*
   - **Entity Management** — Workspace, Entity, Branch, Department, Room, Bed

@@ -121,6 +121,12 @@
 | RMS | Radiology Management System | Balsm's module for managing radiology workflows, imaging orders, and reports |
 | Profile QR | Patient Profile QR Token | The patient's permanent scannable identity token (`/t/{jti}`), spec emergency-token v2.0. **Formerly "Emergency QR"** — module, package, and route names (`EmergencyQr`, `emergency_card`, `/emergency-qr/*`) retain the historical name for wire and code compatibility; new writing says *profile QR* |
 | Family Link | Family Account Link | A caregiver connection between two patient accounts, established by scanning the other person's profile QR and approved by them in their own app. Lifecycle: `pending` → `linked` (`FamilyLinkStatus`). Owned by Identity & Access (Caregiver / Guardianship), P002 |
+| Dependent Profile | Device-Managed Health Profile | A health profile the account holder keeps on their own device for someone else — a child, a parent, a neighbour — with a relationship and a member group. Personal Health `HealthProfile` of kind `dependent`, P003b. Not a Family Link: no second account, no consent or guardianship (those stay with Identity & Access) |
+| Member Group | Profile Member Group | A named list grouping of dependent profiles on the device ("My family", "Neighbours", or user-added). Organises the people picker only; grants no access. Personal Health, P003b |
+| Pregnancy | Tracked Pregnancy | One mother profile's pregnancy as tracked on her device: due date, obstetrician, next visit, status `active` / `birth` / `ended`. Closes itself when no baby is still active; its records are retained. Personal Health aggregate, P003b |
+| Prenatal Profile | Prenatal (Fetus) Health Profile | A health profile of kind `prenatal`, one per baby of a pregnancy (Baby A, Baby B…). No fetal sex before birth. On live birth the same profile becomes the child's dependent profile and keeps its prenatal records as its earliest history; loss or "stop following" closes it, never deletes it. Personal Health, P003b |
+| Pregnancy Item | Pregnancy Record Item | A scan, measurement (fetal heart rate, estimated fetal weight) or document recorded during a pregnancy, about the mother or one or more babies. Personal Health, P003b |
+| Growth Entry | Growth Log Entry | One dated, manually entered weight and height measurement of a profile; no growth-curve charts in P003b. Personal Health aggregate, P003b |
 
 ---
 

@@ -9,7 +9,7 @@ Review all changed or staged files for DDD and modular monolith violations in th
 
 ### Bounded Context Boundaries
 The system has 20 canonical bounded contexts (+2 provisional) — the authoritative list with aggregates lives in `agents/rules/AGENTS.md` §2.2 and `architecture/bounded-contexts/README.md`. Verify no boundary violations:
-- **Personal Health** (Core) — HealthProfile, TimelineEntry, MedicationSchedule, EmergencyCardSnapshot
+- **Personal Health** (Core) — HealthProfile, TimelineEntry, MedicationSchedule, EmergencyCardSnapshot, Pregnancy, PregnancyItem, GrowthEntry
 - **Provider Directory** — ProviderListing, CatalogProjection
 - **Entity Management** — Workspace, Entity, Branch, Department, Room, Bed
 - **Inventory** — CatalogItem, StockLevel, PurchaseEntry, ControlledSubstanceClassification
