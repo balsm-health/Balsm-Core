@@ -145,6 +145,8 @@ These threats apply only to phases that introduce an AI/ML feature (CDSS, ambien
 | E08 | SQL injection / ORM safe-list bypass                                | Dynamic LINQ / raw SQL constructed from search filters bypasses entity scoping and reaches `WHERE 1=1`                                                        | MEDIUM         | CRITICAL     | CRITICAL  | CRITICAL |
 | E09 | Service-to-service mTLS misconfiguration                            | Internal service skips peer-cert verification; attacker on the cluster network impersonates a peer service and issues privileged calls                        | MEDIUM         | CRITICAL     | CRITICAL  | HIGH     |
 | E10 | Patient-app horizontal escalation                                   | Patient A modifies a request parameter and reads/writes Patient B's family-linkage, appointments, or prescriptions                                            | HIGH           | CRITICAL     | HIGH      | CRITICAL |
+| E11 | Profile-QR family-link abuse                                        | Attacker holding (or guessing) someone's profile-QR jti uses it to probe which jtis exist, spam link requests, self-link, or keep a link alive after the QR was revoked | MEDIUM         | HIGH         | MEDIUM    | HIGH     |
+| E12 | Sealed-card share compromise                                        | Server or database compromise, a replayed older card, a card sealed for the wrong viewer, or a card left behind after unlink / account deletion exposes the owner's emergency PHI | HIGH           | CRITICAL     | HIGH      | HIGH     |
 
 ***
 
@@ -513,6 +515,25 @@ Every acceptance logs at warning with the environment name. Both keys are
 * every patient-app endpoint scopes by the authenticated `patientId`; query parameters that name another patient are rejected (no IDOR)
 * family-linkage reads/writes enforce the consent record both ways
 * automated IDOR test in CI for every patient-app endpoint
+* family links (`/api/v1/family-links/*`): the actor is always the token's `sub`; a non-party gets the same `404` as an unknown id on every route; integration test sweeps a third account across all routes
+
+### E11 — Profile-QR Family-Link Abuse (BLOCKING)
+
+* the scanned jti is resolved once, server-side, through `IProfileQrOwnerResolver`; unknown, revoked and expired tokens answer one uniform `404` (no existence oracle); the resolve records no scan
+* an id already owned by another requester also answers `404`, so the idempotent-replay path cannot probe links
+* self-link refused (`409`); one open request or link per account pair in either direction (filtered unique index, race-safe)
+* per-account fixed-window rate limit on create (shared `IRateLimitStore`, Redis in Cloud)
+* the requester sees no name, handle or account id of the recipient until the recipient approves in their own app; both consents recorded, every transition audited
+* the link binds to account ids after creation — revoking the QR stops new requests but does not silently hand an existing link to whoever holds the old code
+
+### E12 — Sealed Emergency-Card Share (BLOCKING)
+
+* opt-in per link and per direction, off by default; the owner's consent is recorded on first share and withdrawn on stop
+* end-to-end encryption: ECIES with device X25519 keys (private keys never leave the device) + HKDF-SHA256 + AES-256-GCM; the server holds no key that opens a card and stores only `{version, ephemeral key, nonce, ciphertext}`
+* AAD binds link id, owner account id and version — a card cannot be replayed onto another link or owner; the server refuses any version not newer than the stored one
+* ciphertext capped at 16 KB (`413`); request body size limited
+* stopping the share, unlinking, and account deletion (`IAccountFamilyLinkEraser` in the nightly purge) delete the ciphertext; audit rows (including every card read) stay
+* card fields never reach logs or telemetry (existing allowlist); card responses are `Cache-Control: no-store`
 
 ### AI01, AI02 — Prompt Injection (BLOCKING)
 

@@ -76,18 +76,52 @@ Modules: .NET `Account`, `Auth`, `Sessions`, `Deletion`, `Disclosure`, `Geofence
 - 100% test coverage constitutional for auth endpoints, both paths.
 - Web deletion entry (`balsm.health/account/delete`) is part of this context's surface (Google Play requirement).
 
-## Family linking (P002 — mapped ahead of implementation)
+## Family linking (P003b — implemented alongside Mother & Child)
 
-The patient app already carries a **preview** of family/caregiver linking
-(add member by scanning their profile QR → outgoing `pending` link request →
-approval in the other person's app). Domain home: **this context** —
-`Caregiver` / `Guardianship` aggregates own the link request lifecycle
-(`FamilyLinkStatus: pending → linked`), binding to the profile-QR `jti`
-(never an account id; emergency-token spec v2.0 §Token identity).
+Adding a family member who has their own Balsm account: the requester scans
+the other person's profile QR, the recipient approves in their own app, and
+the two accounts are linked. Domain home: **this context** — the `FamilyLink`
+aggregate (the `Caregiver` / `Guardianship` link lifecycle) lives in the API's
+Identity module (`IdentityDbContext`, tables `family_link`,
+`family_link_consent`, `family_link_card_share`, `family_link_audit`); the app
+side is the `family_link` module behind the `family_link` flag (default off).
+Design: `Balsm-API-DotNet/docs/architecture/c4/family-link/`.
 
-Current state (P001): client-side preview only — `FamilyMemberPreview` /
-`FamilyLinkRequest` live in the app shell with local state, the shared value
-object `FamilyLinkStatus` lives in the Flutter core domain layer, and no
-server surface exists. The P002 deliverable is the link-request API in this
-context (create by jti / list incoming / approve / decline) plus the app
-model's migration out of the shell into a module mapped here.
+**Lifecycle:** `pending → linked | declined | cancelled`, `linked → unlinked`.
+Rows are never hard-deleted; status carries the history.
+
+**The jti is a request handle, not an identity.** On create the server resolves
+the scanned profile-QR `jti` to the owning account once, through the
+SharedKernel contract `IProfileQrOwnerResolver` (implemented by EmergencyQr);
+unknown, revoked and expired tokens answer one uniform `404`. From then on the
+link **binds to the two account ids**, so the recipient rotating or revoking
+their QR does not affect it. Names come from Account through
+`IAccountDisplayNameReader` (@handle + display name only — never DOB or other
+profile fields); the requester sees none of them until the recipient approves.
+
+**Consent both ways:** creating the request records the requester's consent;
+approving records the recipient's. Decline, cancel and unlink withdraw them.
+Every transition — and every read of a sealed card — writes an audit row
+(actor, time, from → to, correlation id). No push channel: the recipient learns
+of a request by pulling (app start / resume / Family screen).
+
+**Endpoints** (`/api/v1/family-links`, patient JWT; any non-party gets `404`):
+
+| Route | Who | Does |
+|---|---|---|
+| `POST /` `{id, jti, relation, public_key?}` | requester | opens a pending link; idempotent on the client id; `409` self-link or an open request/link for the pair; rate-limited per account |
+| `GET /incoming`, `GET /outgoing` | recipient / requester | paged lists of links |
+| `GET /{id}` | either party | one link (other side's key and account id once linked) |
+| `POST /{id}/approve` · `POST /{id}/decline` | recipient | pending → linked / declined |
+| `DELETE /{id}` | requester (cancel) or either (unlink) | ends the link; purges both cards |
+| `PUT /{id}/keys` | either party | uploads the device's X25519 public key |
+| `PUT /{id}/card` · `GET /{id}/card` · `DELETE /{id}/card` | owner / viewer / owner | sealed emergency card share |
+
+**Opt-in sealed emergency card.** Off by default, per link, per direction. Each
+app holds a device **X25519** key pair (private key in the platform secure
+store). The owner seals the card for the viewer's public key (ephemeral X25519
+→ HKDF-SHA256 → AES-256-GCM, AAD binds link, owner and version); the server
+stores only `{version, ephemeral key, nonce, ciphertext}` (≤ 16 KB) and refuses
+older versions. Stopping the share, unlinking, or the account's deletion purges
+the ciphertext (`IAccountFamilyLinkEraser`, called by the nightly account
+purge); the audit rows stay.
