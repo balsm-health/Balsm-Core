@@ -2,7 +2,7 @@
 
 **Balsm Healthcare Platform — Domain-Driven Design Subdomain Analysis**
 
-> Aligned with constitution v1.8.0 (20 canonical contexts + 2 provisional). Per-context canvases: [`bounded-contexts/`](./bounded-contexts/README.md). This file carries the *why* of each classification and the investment guidance.
+> Aligned with constitution v1.9.0 (21 canonical contexts + 2 provisional). Per-context canvases: [`bounded-contexts/`](./bounded-contexts/README.md). This file carries the *why* of each classification and the investment guidance.
 >
 > This doc is **context-keyed** (solution space). The **problem-keyed** decomposition — domain vision, 17 subdomains, subdomain → context mapping — lives in [`domain-map.md`](./domain-map.md).
 
@@ -57,6 +57,7 @@ Contexts are additionally organized by **data-ownership plane** (ADR-10): Consum
 | Charitable Donations | Provider/Platform | Transparency workflow is valuable but not deep; **corrected from stale "Core" label** — constitution has classified it Supporting since v1.x | [charitable-donations.md](./bounded-contexts/charitable-donations.md) |
 | Balsm Network | Platform | Federation pairing, sharing policy (§1.4), entitlements (§1.7); policy is domain, sync plumbing is SharedKernel (ADR-08) | [balsm-network.md](./bounded-contexts/balsm-network.md) |
 | Marketplace | Platform | Ecosystem play; **corrected from stale "Core" label** per constitution | [marketplace.md](./bounded-contexts/marketplace.md) |
+| Systems Directory | Platform | Public catalog of external health software with a staff-reviewed submission flow; useful for the ecosystem but plain CRUD plus review — build lean | [systems-directory.md](./bounded-contexts/systems-directory.md) |
 
 ---
 
@@ -131,7 +132,7 @@ Re-evaluate classification **each milestone** (constitutional requirement):
 | Date | Decision | Rationale |
 |------|----------|-----------|
 | 2026-03-21 | Initial classification of 13 contexts | Based on competitive positioning analysis |
-| 2026-07-10 | **13 → 20 canonical contexts** (constitution v1.8.0); three-plane organization | Derived from PHASED_ROADMAP.md P000-P023: consumer track (ADR-10 patient-owned PHI), pharmacy counter (P007/P008), network/platform tiers (P016/P023) don't map honestly into the 13. New: Personal Health, Provider Directory, Point of Sale, Customer Relations, Care Delivery, Balsm Network, Platform Access |
+| 2026-07-10 | **13 → 21 canonical contexts** (constitution v1.9.0); three-plane organization | Derived from PHASED_ROADMAP.md P000-P023: consumer track (ADR-10 patient-owned PHI), pharmacy counter (P007/P008), network/platform tiers (P016/P023) don't map honestly into the 13. New: Personal Health, Provider Directory, Point of Sale, Customer Relations, Care Delivery, Balsm Network, Platform Access |
 | 2026-07-10 | Personal Health classified Core | Emergency-card viral hook + patient-owned-data privacy architecture = consumer differentiation |
 | 2026-07-10 | Charitable Donations + Marketplace corrected to Supporting | This doc was stale vs constitution; constitution prevails |
 | 2026-07-10 | Inventory reclassified Generic → Supporting | Egypt Law 182/1960 controlled-substance tagging, FIFO-by-expiry, POS-atomic deduction — custom fit required |

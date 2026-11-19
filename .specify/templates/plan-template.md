@@ -13,7 +13,7 @@
 
 *REQUIRED — detected by `/speckit.plan` before Phase 0. Identify every bounded
 context, repository module, and sub-module this feature touches. Sources:
-Constitution Principle IV (20 canonical contexts + 2 provisional),
+Constitution Principle IV (21 canonical contexts + 2 provisional),
 `architecture/bounded-contexts/` (context map + one canvas per context), and
 the affected repos' actual module layout (`../Balsm-API-DotNet/src/Modules/`,
 `../balsm_app/modules/` + `packages/`, `../supabase/`, `admin-ui/`).*
@@ -93,7 +93,7 @@ the affected repos' actual module layout (`../Balsm-API-DotNet/src/Modules/`,
 
 **Domain modeling gate** *(Principles IV & IX — required for any feature adding or changing domain logic)*:
 - [ ] "Module & Bounded Context Mapping" section above completed — every touched module, sub-module, and bounded context listed with its data plane
-- [ ] Owning bounded context identified (one of the 20 canonical contexts; Community / Population Insights are provisional and may not own modules); no cross-context table or internal-class access
+- [ ] Owning bounded context identified (one of the 21 canonical contexts; Community / Population Insights are provisional and may not own modules); no cross-context table or internal-class access
 - [ ] Relevant context canvas(es) in `architecture/bounded-contexts/` read and cited; mapping consistent with the context map in its README
 - [ ] Subdomain type classified — Core / Supporting / Generic — and modeling depth matched to it
 - [ ] Aggregate(s) and aggregate root(s) identified; aggregates kept small (root + minimal cluster), cross-aggregate references by ID only

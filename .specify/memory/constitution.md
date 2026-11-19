@@ -1,5 +1,31 @@
 <!--
   SYNC IMPACT REPORT
+  Version change: 1.8.0 → 1.9.0
+  Bump rationale: MINOR — Principle IV materially amended: the canonical
+  bounded-context set grows from 20 to 21 with Systems Directory (Platform
+  plane, Supporting). Triggered by the website marketplace
+  (balsm.health/marketplace), which lists external health software systems
+  and needs server-side persistence; it maps to no existing context (Marketplace
+  is P022 sandboxed add-ons, Provider Directory lists facilities, not
+  software). No principle weakened; LOCKED Principle I untouched.
+
+  Modified principles:
+    - IV. Modular Monolith & DDD: Systems Directory added to the canonical
+      list (Platform plane) and to the Supporting classification
+
+  Dependent artifacts updated in the same change:
+    - architecture/bounded-contexts/systems-directory.md (new canvas)
+    - architecture/bounded-contexts/README.md, architecture/domain-map.md,
+      architecture/README.md, subdomain-map.md, subdomain-classification.md
+    - agents/rules/AGENTS.md §2.2, .claude/commands/{ddd-review,module-scaffold}.md,
+      .specify/templates/plan-template.md
+    - GLOSSARY.md (Systems Directory, System Listing, Publisher Workspace)
+
+  Pending:
+    - PHASED_DELIVERY_STEPS.md: Systems Directory has no phase slot yet
+    - Balsm-Draft BUSINESS_FEATURES.md: feature spec for the directory
+
+  Prior amendment (1.7.1 → 1.8.0):
   Version change: 1.7.1 → 1.8.0
   Bump rationale: MINOR — Principle IV materially amended: the canonical
   bounded-context set grows from 13 to 20 (+2 provisional), organized by three
@@ -250,7 +276,7 @@ conflicts with a feature request, regulation wins.
 
 ### IV. Modular Monolith with Domain-Driven Design
 
-The system follows a modular monolith architecture with 20 canonical bounded
+The system follows a modular monolith architecture with 21 canonical bounded
 contexts (+2 provisional pending the P021 spec), organized by three
 data-ownership planes (Consumer / Provider / Platform, per ADR-10).
 Module boundaries are inviolable.
@@ -312,14 +338,14 @@ Module boundaries are inviolable.
   - **Supporting Subdomains** (build, but do not over-engineer): Provider
     Directory, Entity Management, Inventory, Point of Sale, Customer Relations,
     Appointment, Pharmacy, Billing & Finance, Labs, Radiology, Care Delivery,
-    Charitable Donations, Balsm Network, Marketplace
+    Charitable Donations, Balsm Network, Marketplace, Systems Directory
   - **Generic Subdomains** (prefer buy / open-source over custom modeling):
     Identity & Access, Messaging & Notifications, Platform Access
   - Classification MUST be revisited each milestone — today's differentiator may
     become tomorrow's commodity
 - Simple CRUD contexts (User Profile, Announcements) MUST remain lightweight —
   do not over-engineer with unnecessary patterns
-- The 20 canonical bounded contexts, organized by data-ownership plane
+- The 21 canonical bounded contexts, organized by data-ownership plane
   (ADR-10), are:
   - **Consumer plane** (patient-owned PHI): Personal Health, Provider Directory
   - **Provider plane** (entity-owned data): Entity Management, Inventory,
@@ -327,7 +353,7 @@ Module boundaries are inviolable.
     Prescriptions, Pharmacy, Billing & Finance, Labs, Radiology, Care Delivery,
     Charitable Donations
   - **Platform plane** (Balsm-owned, non-PHI): Balsm Network, Platform Access,
-    Marketplace
+    Marketplace, Systems Directory
   - **Cross-plane**: Identity & Access, Messaging & Notifications
   - **Provisional** (candidates only — confirmed or dissolved at the P021 spec;
     modules MUST NOT map to them): Community, Population Insights
@@ -352,7 +378,7 @@ Module boundaries are inviolable.
   in [`bounded-contexts/README.md`](../../architecture/bounded-contexts/README.md)).
   An unmapped module is an architecture defect; a module that cannot be mapped
   signals a missing or wrong context and MUST trigger a constitution
-  amendment, not a silent 21st context
+  amendment, not a silent 22nd context
 
 ### V. Offline-First, Cloud-Enhanced
 
@@ -814,4 +840,4 @@ Platform. It supersedes all other practices, conventions, and ad-hoc decisions.
   tactical patterns exception, new abstractions) MUST be justified in the PR
   description with measurable benefit
 
-**Version**: 1.8.0 | **Ratified**: 2026-04-20 | **Last Amended**: 2026-07-10
+**Version**: 1.9.0 | **Ratified**: 2026-04-20 | **Last Amended**: 2026-11-19

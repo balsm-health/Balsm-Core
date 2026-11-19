@@ -143,7 +143,7 @@ Problems whose solution differentiates Balsm. Deepest modeling, best effort, ric
 
 - **Problem:** Third parties want to build on the platform safely.
 - **Phases:** P022, P023
-- **Context(s):** [Marketplace](./bounded-contexts/marketplace.md) + [Platform Access](./bounded-contexts/platform-access.md) — **1:2**, listing/review vs authorization
+- **Context(s):** [Marketplace](./bounded-contexts/marketplace.md) + [Platform Access](./bounded-contexts/platform-access.md) + [Systems Directory](./bounded-contexts/systems-directory.md) — **1:3**, add-on listing/review vs authorization vs the public directory of external health software
 
 #### 14. Social Impact
 
@@ -191,7 +191,7 @@ Problems whose solution differentiates Balsm. Deepest modeling, best effort, ric
 | 10 | Healthcare Commerce | Supporting | Billing & Finance |
 | 11 | Organization Management | Supporting | Entity Management |
 | 12 | Network & Federation | Supporting | Balsm Network |
-| 13 | Ecosystem & Extensibility | Supporting | Marketplace + Platform Access |
+| 13 | Ecosystem & Extensibility | Supporting | Marketplace + Platform Access + Systems Directory |
 | 14 | Social Impact | Supporting | Charitable Donations (+ Community*) |
 | 15 | Population Health Insight | Supporting | Population Insights* |
 | 16 | Identity & Trust | Generic | Identity & Access |

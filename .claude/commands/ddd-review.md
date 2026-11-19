@@ -8,7 +8,7 @@ Review all changed or staged files for DDD and modular monolith violations in th
 2. Read each changed file and analyze for the following:
 
 ### Bounded Context Boundaries
-The system has 20 canonical bounded contexts (+2 provisional) — the authoritative list with aggregates lives in `agents/rules/AGENTS.md` §2.2 and `architecture/bounded-contexts/README.md`. Verify no boundary violations:
+The system has 21 canonical bounded contexts (+2 provisional) — the authoritative list with aggregates lives in `agents/rules/AGENTS.md` §2.2 and `architecture/bounded-contexts/README.md`. Verify no boundary violations:
 - **Personal Health** (Core) — HealthProfile, TimelineEntry, MedicationSchedule, EmergencyCardSnapshot
 - **Provider Directory** — ProviderListing, CatalogProjection
 - **Entity Management** — Workspace, Entity, Branch, Department, Room, Bed
@@ -30,7 +30,7 @@ The system has 20 canonical bounded contexts (+2 provisional) — the authoritat
 - **Identity & Access** — User, Account, Session, DeletionRequest, Permission, PermissionGroup, Guardianship
 - **Messaging & Notifications** — Conversation, Message, Notification
 
-Sole sanctioned synchronous cross-context call: Point of Sale → Inventory `DeductStock`/`RestoreStock` (constitution v1.8.0 Principle IV). Everything else crossing a boundary must be an integration event.
+Sole sanctioned synchronous cross-context call: Point of Sale → Inventory `DeductStock`/`RestoreStock` (constitution v1.9.0 Principle IV). Everything else crossing a boundary must be an integration event.
 
 ### Module Structure Violations
 - Cross-module project references (modules must depend on shared contracts only)

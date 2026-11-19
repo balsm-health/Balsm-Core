@@ -121,6 +121,9 @@
 | RMS | Radiology Management System | Balsm's module for managing radiology workflows, imaging orders, and reports |
 | Profile QR | Patient Profile QR Token | The patient's permanent scannable identity token (`/t/{jti}`), spec emergency-token v2.0. **Formerly "Emergency QR"** — module, package, and route names (`EmergencyQr`, `emergency_card`, `/emergency-qr/*`) retain the historical name for wire and code compatibility; new writing says *profile QR* |
 | Family Link | Family Account Link | A caregiver connection between two patient accounts, established by scanning the other person's profile QR and approved by them in their own app. Lifecycle: `pending` → `linked` (`FamilyLinkStatus`). Owned by Identity & Access (Caregiver / Guardianship), P002 |
+| Systems Directory | Systems Directory | Public directory of external health **software** systems that facilities can browse (website: "Marketplace" / سوق الأنظمة). A separate bounded context from Marketplace (P022 add-ons) and Provider Directory (facilities) |
+| System Listing | System Listing | One software product's entry in the Systems Directory. Lifecycle: `pending` → `published` / `rejected`; editing a published listing returns it to `pending` |
+| Publisher Workspace | Publisher Workspace | A group of organisations and people who manage System Listings together (UI: مساحة عمل). Not Entity Management's `Workspace`, which is one per server |
 
 ---
 

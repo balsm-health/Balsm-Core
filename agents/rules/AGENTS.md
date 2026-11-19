@@ -61,7 +61,7 @@ Balsm is a healthcare platform consisting of multiple repositories:
 - [`architecture/`](../../architecture/) is the **single source of truth for domain decomposition**: subdomains (problem space) in [`architecture/domain-map.md`](../../architecture/domain-map.md), bounded contexts (solution space) in [`architecture/bounded-contexts/`](../../architecture/bounded-contexts/README.md). All bounded contexts, modules, and submodules MUST be defined there before they exist in code
 - before creating, renaming, splitting, merging, or deleting any module/submodule in any repo, consult `architecture/domain-map.md` and `architecture/bounded-contexts/`; if the proposed module maps to no documented subdomain/context, STOP and propose an architecture/ update first — docs lead, code follows
 - a module that exists in code but not in `architecture/` (or vice versa where the phase is active) is an architecture defect — surface it, do not silently extend it
-- the codebase uses DDD with 20 canonical bounded contexts (+2 provisional), organized by data-ownership plane (ADR-10) — respect their boundaries; full canvases in [`architecture/bounded-contexts/`](../../architecture/bounded-contexts/README.md):
+- the codebase uses DDD with 21 canonical bounded contexts (+2 provisional), organized by data-ownership plane (ADR-10) — respect their boundaries; full canvases in [`architecture/bounded-contexts/`](../../architecture/bounded-contexts/README.md):
   - *Consumer plane (patient-owned PHI):*
   - **Personal Health** (Core) — HealthProfile, TimelineEntry, VaccinationRecord, MedicationSchedule, DoseEvent, EmergencyCardSnapshot, EmergencyToken, RecordDocument
   - **Provider Directory** — ProviderListing, CatalogProjection
@@ -83,6 +83,7 @@ Balsm is a healthcare platform consisting of multiple repositories:
   - **Balsm Network** — FederationPairing, SharingPolicy, Subscription, Entitlement, TunnelRegistration, InstanceRegistration
   - **Platform Access** — OAuthClient, ConsentGrant, ApiKey, RateLimitPolicy, WebhookSubscription
   - **Marketplace** — AddOn, AddOnDeveloper, AddOnReview, AddOnListing
+  - **Systems Directory** — PublisherWorkspace, DirectoryOrganization, SystemListing
   - *Cross-plane:*
   - **Identity & Access** — User, Account, Session, Device, DeletionRequest, WorkspaceMembership, Permission, PermissionGroup, Team, InviteCode, Caregiver, Guardianship, GeofencePolicy, DisclosureAcceptance
   - **Messaging & Notifications** — Conversation, Message, Notification, Announcement

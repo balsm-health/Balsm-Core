@@ -24,14 +24,14 @@ The business problems Balsm solves, independent of software: domain vision state
 #### [bounded-contexts/](./bounded-contexts/README.md)
 **Canonical Context Map & Per-Context Canvases**
 
-The authoritative decomposition (constitution v1.8.0): 20 canonical bounded contexts (+2 provisional) across three data-ownership planes (ADR-10). Context map with relationship patterns (OHS/PL, Customer-Supplier, ACL, Conformist, Partnership, Shared Kernel), one canvas per context (purpose, ubiquitous language, aggregates, events, relationships), module → context and phase → context mappings.
+The authoritative decomposition (constitution v1.9.0): 21 canonical bounded contexts (+2 provisional) across three data-ownership planes (ADR-10). Context map with relationship patterns (OHS/PL, Customer-Supplier, ACL, Conformist, Partnership, Shared Kernel), one canvas per context (purpose, ubiquitous language, aggregates, events, relationships), module → context and phase → context mappings.
 
 ---
 
 #### [subdomain-classification.md](./subdomain-classification.md)
 **Domain-Driven Design Subdomain Analysis**
 
-Classification of the 20 canonical bounded contexts into:
+Classification of the 21 canonical bounded contexts into:
 - **Core Domains** (3): Personal Health, Clinical Records, Prescriptions
 - **Supporting Subdomains** (14): Provider Directory, Entity Management, Inventory, Point of Sale, Customer Relations, Appointment, Pharmacy, Billing & Finance, Labs, Radiology, Care Delivery, Charitable Donations, Balsm Network, Marketplace
 - **Generic Subdomains** (3): Identity & Access, Messaging & Notifications, Platform Access
@@ -250,7 +250,7 @@ Enables users to shape the product through feedback, vote on features, report is
 - No cross-module direct dependencies
 
 ### 2. Domain-Driven Design
-- 20 canonical bounded contexts (+2 provisional) aligned with business domains across three data-ownership planes (see [bounded-contexts/](./bounded-contexts/README.md))
+- 21 canonical bounded contexts (+2 provisional) aligned with business domains across three data-ownership planes (see [bounded-contexts/](./bounded-contexts/README.md))
 - Ubiquitous language shared between technical and domain experts
 - Anti-corruption layers for external integrations
 

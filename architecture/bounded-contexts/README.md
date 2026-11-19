@@ -16,12 +16,12 @@ ADR-10 makes data ownership architectural: the same word carries different meani
 |---|---|---|---|
 | **Consumer** | The patient (Balsm holds zero PHI) | Local SQLite (primary) + user's Drive/iCloud (optional sync); Supabase = identity + non-PHI only | Personal Health, Provider Directory |
 | **Provider** | The healthcare entity | .NET local server, SQLite per-module schema | Entity Management, Inventory, Point of Sale, Customer Relations, Appointment, Clinical Records, Prescriptions, Pharmacy, Billing & Finance, Labs, Radiology, Care Delivery, Charitable Donations |
-| **Platform** | Balsm (network-level, non-PHI by design) | Balsm Cloud (PostgreSQL, multi-tenant) | Balsm Network, Platform Access, Marketplace |
+| **Platform** | Balsm (network-level, non-PHI by design) | Balsm Cloud (PostgreSQL, multi-tenant) | Balsm Network, Platform Access, Marketplace, Systems Directory |
 | **Cross-plane** | — | per deployment | Identity & Access, Messaging & Notifications |
 
 ---
 
-## Context Inventory (20 canonical + 2 provisional)
+## Context Inventory (21 canonical + 2 provisional)
 
 | # | Context | Plane | Classification | Phases | Canvas |
 |---|---------|-------|----------------|--------|--------|
@@ -45,6 +45,7 @@ ADR-10 makes data ownership architectural: the same word carries different meani
 | 18 | Marketplace | Platform | Supporting | P022 | [marketplace.md](./marketplace.md) |
 | 19 | Identity & Access | Cross-plane | Generic | P001, P004, P014 | [identity-access.md](./identity-access.md) |
 | 20 | Messaging & Notifications | Cross-plane | Generic | P011+ | [messaging-notifications.md](./messaging-notifications.md) |
+| 21 | Systems Directory | Platform | Supporting | unphased (website marketplace, 2026-11) | [systems-directory.md](./systems-directory.md) |
 | — | Community *(provisional)* | Platform | Supporting | P021 | [community.md](./community.md) |
 | — | Population Insights *(provisional)* | Platform | Supporting | P021 | [population-insights.md](./population-insights.md) |
 
@@ -86,6 +87,7 @@ flowchart TB
         NET[Balsm Network]
         PA[Platform Access]
         MKT[Marketplace]
+        SD[Systems Directory]
     end
     IAM[Identity & Access]
     MSG[Messaging & Notifications]
@@ -146,6 +148,7 @@ Notation: `A → B` = A upstream, B downstream. **OHS/PL** = Open Host Service +
 | Entity Management / Labs → Provider Directory | C-S via Balsm Network | Catalog/profile publishing; the Directory stores projections, not live references. |
 | Platform Access → all | OHS/PL | Patient PHI only via patient-authorized OAuth; entity API keys never grant PHI. Conforms to Balsm Network sharing policy. |
 | Marketplace → Platform Access | C-S | Add-ons consume the same scoped API surface — no privileged path. |
+| Identity & Access → Systems Directory | C-S (OHS/PL) | Publishers sign in with their Balsm account (JWT); publisher-workspace membership is directory-local and grants nothing elsewhere. |
 | all → Messaging & Notifications | C-S | Contexts emit `NotificationRequested`; Messaging owns channels/delivery. No direct FCM/APNs calls from other contexts. |
 | SharedKernel (.NET) / `core` (Flutter) | SK | Result, UUID v7, Money, pagination, event bus, sync plumbing (ADR-08), SQLCipher/drift setup, backup adapters. Anything domain-flavored is evicted to a context. |
 
@@ -184,7 +187,7 @@ features:                                  # roadmap deliverables this module im
 
 Rules:
 
-- `context` MUST be one of the 20 canonical names, or one of the sanctioned non-context values: `shared-kernel`, `infrastructure`, `app-shell`, `tooling`. Provisional contexts (Community, Population Insights) are not valid values.
+- `context` MUST be one of the 21 canonical names, or one of the sanctioned non-context values: `shared-kernel`, `infrastructure`, `app-shell`, `tooling`. Provisional contexts (Community, Population Insights) are not valid values.
 - `features` entries are prefixed with their roadmap phase (`P001:`…) and stay one line each; deep detail lives in the phase spec, not the README.
 - CI/lint SHOULD validate `context` against this file's inventory (Flutter: extend `balsm_boundary_lint`; .NET: quality-bar script).
 - A module whose honest `context` value doesn't exist = constitution amendment trigger, not a new frontmatter value.
@@ -263,3 +266,4 @@ The former `modules/home` was folded into `app/` (2026-07-11): it was presentati
 | Date | Decision |
 |---|---|
 | 2026-07-10 | Context map derived from PHASED_ROADMAP.md; 13 → 20 canonical contexts (+2 provisional); three-plane organization per ADR-10; constitution Principle IV amended (v1.8.0); `PharmacyInventory` moved Pharmacy → Inventory; stale Core classification of Charitable Donations/Marketplace corrected to Supporting. |
+| 2026-11-19 | 20 → 21 canonical contexts (constitution v1.9.0): **Systems Directory** (Platform, Supporting) for the website marketplace of external health software. Kept separate from Marketplace (P022 add-ons) and Provider Directory (facilities). Its `PublisherWorkspace` is deliberately not Entity Management's one-per-server `Workspace`. |

@@ -2,7 +2,7 @@
 
 **Balsm Healthcare Platform — Visual Subdomain Organization**
 
-> Canonical context definitions + canvases: [`bounded-contexts/`](./bounded-contexts/README.md). This file is the visual overview. Classification rationale: [`subdomain-classification.md`](./subdomain-classification.md). Aligned with constitution v1.8.0 (20 canonical contexts, three data-ownership planes per ADR-10).
+> Canonical context definitions + canvases: [`bounded-contexts/`](./bounded-contexts/README.md). This file is the visual overview. Classification rationale: [`subdomain-classification.md`](./subdomain-classification.md). Aligned with constitution v1.9.0 (21 canonical contexts, three data-ownership planes per ADR-10).
 
 ---
 
