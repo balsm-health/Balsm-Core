@@ -65,7 +65,7 @@ Balsm-Core/       # YOU ARE HERE — specs / plan / contracts only
 ```bash
 cd ../Balsm-API-DotNet
 dotnet restore Balsm.API.slnx
-dotnet run --project src/Balsm.API      # Development launch profile → http://0.0.0.0:5050
+dotnet run --project src/Balsm.API --launch-profile cloud   # Cloud mode, Development → http://0.0.0.0:5050
 curl http://localhost:5050/api/v1/health
 ```
 
@@ -74,7 +74,7 @@ curl http://localhost:5050/api/v1/health
 - **Config layering**: `appsettings.json` → `appsettings.<Environment>.json` → optional, git-ignored `appsettings.Local.json` (per-machine overrides) → environment variables (`Section__Key`). Never commit secrets.
 - **Config keys (names only)**: `Database:Provider`, `Database:ConnectionString`, `CloudDatabase:Provider`, `CloudDatabase:ConnectionString`, `Jwt:Secret`, `Jwt:Issuer`, `Jwt:Audience`, `Otp:HmacSecret`, `Otp:DevCode`, `Otp:DevCodeEmails`, `Otp:LinkBaseUrl`, `Otp:AppLinkScheme`, `Otp:WebAppUrl`, `DobEncryption:Key`, `CareTeamEncryption:Key`, `Recovery:Secret`, `Resend:ApiKey`, `Resend:From`, `SocialSignIn:Enabled`, `Google:ClientId`, `Apple:ClientId`, `Cors:AllowedOrigins`, `Sentry:DSN`, `DeploymentMode` (`Standalone` default / `Cloud`), `Deployment:Environment`, `Server:Urls`. In docker-compose these arrive as env vars (`JWT_SECRET`, `OTP_HMAC_SECRET`, `DOB_ENCRYPTION_KEY`, `CARE_TEAM_ENCRYPTION_KEY`, `RECOVERY_SECRET`, `RESEND_API_KEY`, `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID`, `CORS_ALLOWED_ORIGINS`, `POSTGRES_*`, `HOST_SUFFIX`, …).
 - **Email codes locally**: `appsettings.Development.json` sets a fixed `Otp:DevCode`, accepted on a Development host only (`DevOtpCodePolicy`; on staging it is additionally fenced to `Otp:DevCodeEmails` domains, never in production). Without a `Resend:ApiKey` no email is delivered — use the dev code.
-- **For a real phone on the desk**: the default `Server:Urls` already binds `0.0.0.0:5050`; open the port in the machine's firewall.
+- **For a real phone on the desk**: Cloud mode binds `0.0.0.0:5050` when `Server:Urls` is unset; open the port in the machine's firewall. (Standalone binds `:5060`, admin HTTPS `:5061`, so both can run side by side.)
 
 ### 2. Seed the denied-country blocklist (test mode)
 

@@ -8,7 +8,7 @@
 
 Phase 0 extends the existing `Balsm-API-DotNet` repository, which is already past the scaffolding stage. The plan reuses every existing capability and limits new code to the smallest delta required by the spec. Confirmed-existing capabilities (cited by file path):
 
-- **Single-process Standalone host**: `src/Balsm.API/Program.cs` already calls `UseWindowsService()` + `UseSystemd()`, generates a self-signed cert via `Balsm.Supervisor.Security.CertificateService.EnsureCertificate(...)`, binds Kestrel to HTTP `:5050` + HTTPS `:5051` (the canonical default), and **loads `Balsm.Supervisor` as an in-process library** via `AddSupervisorModule(...)` + `AddApplicationPart(typeof(SupervisorRegistration).Assembly)`. Foundation phase therefore ships **one** OS service in Standalone mode; the second `balsm-supervisor.service` unit in `packaging/linux/` is reserved for split-process Network/Public deployments and is not a Phase 0 concern.
+- **Single-process Standalone host**: `src/Balsm.API/Program.cs` already calls `UseWindowsService()` + `UseSystemd()`, generates a self-signed cert via `Balsm.Supervisor.Security.CertificateService.EnsureCertificate(...)`, binds Kestrel to HTTP `:5060` + HTTPS `:5061` (the canonical default), and **loads `Balsm.Supervisor` as an in-process library** via `AddSupervisorModule(...)` + `AddApplicationPart(typeof(SupervisorRegistration).Assembly)`. Foundation phase therefore ships **one** OS service in Standalone mode; the second `balsm-supervisor.service` unit in `packaging/linux/` is reserved for split-process Network/Public deployments and is not a Phase 0 concern.
 - **Modular monolith skeleton**: 13 modules exist in-tree (`src/Modules/{Account,Auth,Customer,Deletion,Disclosure,EmergencyQr,Entity,Geofence,Identity,Inventory,POS,Prescription,Sessions}/` — see `architecture/bounded-contexts/README.md` §Module → Context Mapping). The original six (`Customer,Entity,Identity,Inventory,POS,Prescription`) each contain four projects (`{Module}.{Api,Application,Domain,Infrastructure}`); the seven added by P001 (`Account,Auth,Sessions,Deletion,Disclosure,Geofence,EmergencyQr` — Identity & Access / Personal Health contexts) are out of Phase 0 scope; each Application layer already has `DependencyInjection.cs` registering MediatR + FluentValidation via `RegisterServicesFromAssembly(AssemblyReference.Assembly)`; each Api layer has `ModuleRegistration.cs` exposing `Add{Module}Module`; each Infrastructure layer has `DependencyInjection.cs` exposing `Add{Module}Infrastructure(IConfiguration)` that calls `services.AddDbContext<{Module}DbContext>(o => o.ConfigureDatabase(dbOptions))`. Domain + Application directories are empty except for `AssemblyReference.cs`.
 - **SharedKernel building blocks**: `BaseEntity` (`Guid Id`, `CreatedAt/By`, `UpdatedAt/By`, `IsDeleted`, `DeletedAt/By`), `AggregateRoot` (domain events), `Result` + `Result<T>` + `Error`, `IRepository<T>`, `IUnitOfWork`, `PagedList<T>`, `PagingParams`, `IDomainEvent` + `IDomainEventDispatcher` + `DomainEventDispatcher`.
 - **Shared infrastructure**: `Balsm.Infrastructure.DependencyInjection.AddSharedInfrastructure(...)` registers `IDomainEventDispatcher` and binds `DatabaseOptions`; `BaseDbContext` applies a **global query filter on `BaseEntity.IsDeleted`** and sets audit timestamps in `SaveChangesAsync`; `BaseRepository` provides EF Core CRUD; `CorrelationIdMiddleware` + `ExceptionHandlingMiddleware` already in the pipeline.
@@ -72,10 +72,10 @@ later phases (P006–P013).
 **Constraints**:
 - Reuse the existing `DatabaseOptions` (SQLite/Postgres switch) and `BaseDbContext` (soft-delete query filter, audit timestamps). Do **not** introduce a second DI registration pattern.
 - Reuse cookie auth (`balsm_admin_session`) for `/api/v1/admin/*`. Do **not** introduce JWT for the local admin panel at Phase 0 — JWT remains for Federation / Network / Public clients outside the foundation surface. The cookie MUST be `HttpOnly; Secure; SameSite=Strict; Path=/`, and because it is a cookie-authenticated SPA, `AdminAuthMiddleware` MUST require a custom `X-Balsm-Csrf: 1` header on every state-changing `/api/v1/admin/*` request (custom-header CSRF defense; T038b).
-- Plain HTTP `:5050` MUST serve only `307 → HTTPS` redirects + `/api/v1/health`; credentials/API traffic never transit cleartext (HSTS on `:5051`). The mDNS `http_port` field is a discovery hint, not an API fallback.
+- Plain HTTP `:5060` MUST serve only `307 → HTTPS` redirects + `/api/v1/health`; credentials/API traffic never transit cleartext (HSTS on `:5061`). The mDNS `http_port` field is a discovery hint, not an API fallback.
 - Secrets/logging: Serilog MUST NEVER log request/response bodies of `/api/v1/admin/auth/*` (passwords, one-time recovery codes). Backups are AES-256-GCM-encrypted at rest (or FDE is a documented prerequisite); the backup + audit-archive directory is `0700`/service-user-only; the credential file is `0600`/SYSTEM-only.
 - IP-derived controls (rate limit, lockout, audit `SourceIp`) MUST use the real client IP via `ForwardedHeadersMiddleware` trusting only the tunnel hop in Public mode — never the loopback proxy address.
-- Default ports remain `:5050` (HTTP) / `:5051` (HTTPS). Spec FR-003 already aligns.
+- Default ports remain `:5060` (HTTP) / `:5061` (HTTPS). Spec FR-003 already aligns.
 - Existing `AdminAuthMiddleware` whitelist (`/api/v1/admin/auth/{setup,login,status}`) governs all new wizard / recovery endpoints — new public endpoints MUST be added to the whitelist explicitly.
 - All new endpoints under `/api/v1/admin/*` to inherit the existing cookie middleware automatically.
 - No `EnsureCreated` in any production code path.
@@ -90,7 +90,7 @@ later phases (P006–P013).
 - Error codes follow `{DOMAIN}_{ERROR_TYPE}` pattern (e.g., `WORKSPACE_ALREADY_EXISTS`)
 - `Idempotency-Key` header on backup/restore endpoints to prevent double-triggers
 - `X-Request-ID` on all responses for traceability
-- **API subdomains**: `local.balsm.health` for the local server, `api.balsm.health` for future cloud SaaS. Development uses `localhost:5051`. See [`architecture/api-routing-strategy.md`](../architecture/api-routing-strategy.md) §Subdomain Strategy.
+- **API subdomains**: `local.balsm.health` for the local server, `api.balsm.health` for future cloud SaaS. Development uses `localhost:5061`. See [`architecture/api-routing-strategy.md`](../architecture/api-routing-strategy.md) §Subdomain Strategy.
 
 ## Constitution Check
 
@@ -286,7 +286,7 @@ Audited against `Balsm-API-DotNet` branch `feature/phase-01/mvp`. Task-level evi
 
 ### Changed (code deliberately differs from this plan)
 
-- *Changed 2026-10-17*: the admin SPA is served at the host root (`https://<host>:5051/`), not at `/admin` (see the Summary note and spec FR-003).
+- *Changed 2026-10-17*: the admin SPA is served at the host root (`https://<host>:5061/`), not at `/admin` (see the Summary note and spec FR-003).
 - *Changed 2026-10-17*: `MigrationRunner` aborts startup on a failed migration or an unreachable database, instead of staying up returning 503. This still meets FR-010's "refuse to serve" (see the comments in `src/Balsm.Infrastructure/Lifecycle/MigrationRunner.cs`).
 - *Changed 2026-10-17*: `MigrationGateMiddleware` also passes the `/openapi` and `/scalar` metadata routes during cold boot, because they need no database.
 - *Changed 2026-10-17*: mode switching is `GET/PUT /api/v1/admin/mode` (`AdminModeController`, `1fab8b2`), and entities/branches gained reactivate endpoints. Both already appear in `contracts/http-admin-api.yaml`.
@@ -301,7 +301,7 @@ Audited against `Balsm-API-DotNet` branch `feature/phase-01/mvp`. Task-level evi
 - **Entity SPA** (`EntityManagementPage`, `EntityCard`, `BranchListCard`) was deleted in `e9d8a7a` (2026-06-06) with no rationale; `admin-ui/src/api.ts` entity clients point at non-existent routes.
 - **CLI**: only `status` / `version` / `logs`. Backup, restore, verify, admin reset, mode and audit export are missing.
 - **Security constraints in §Technical Context that the code does not meet yet**:
-  - HTTP `:5050` → 307-only, plus HSTS
+  - HTTP `:5060` → 307-only, plus HSTS
   - Cookie `Secure` + `X-Balsm-Csrf`
   - Forwarded-header client IP in Public mode
   - Backup encryption at rest + 0700 directory

@@ -34,13 +34,13 @@ graph TB
         BalsmCloud["Balsm Network Cloud<br/>(separate concurrent<br/>connection)"]
     end
 
-    BalsmDesktop -->|"HTTP<br/>localhost:5050"| API
+    BalsmDesktop -->|"HTTP<br/>localhost:5060"| API
     Mobile1 -.->|"mDNS query"| mDNSBroadcast
     Mobile1 -->|"GET /server-info<br/>before auth"| ServerInfo
-    Mobile1 -->|"HTTP<br/>192.168.1.x:5050"| API
+    Mobile1 -->|"HTTP<br/>192.168.1.x:5060"| API
     Mobile2 -->|"HTTPS"| BalsmCloud
-    Mobile2 -->|"HTTP<br/>192.168.1.x:5050"| API
-    WebBrowser -->|"HTTP<br/>192.168.1.x:5050"| API
+    Mobile2 -->|"HTTP<br/>192.168.1.x:5060"| API
+    WebBrowser -->|"HTTP<br/>192.168.1.x:5060"| API
 
     API -->|"IPC / local socket<br/>independent lifecycle —<br/>API updates never<br/>touch DB engine"| DB
     API --> Files

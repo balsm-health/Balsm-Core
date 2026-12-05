@@ -2,7 +2,7 @@
 
 > **Implementation status 2026-10-17** (`Balsm-API-DotNet/src/Balsm.Supervisor/Services/MdnsService.cs`):
 > - **Matches**: the instance names (`balsm-setup-<id>`, `balsm-<slug>`), all TXT keys, the A-record responder (which also answers `balsm.local` / `api.<host>`), and the debounced restart on `NetworkAddressChanged`.
-> - **Drifts (open)**: the service type is `_http._tcp`, not `_balsm._tcp`. The advertised port is 5050 (HTTP), not 5051. The short id comes from `SupervisorOptions.ServerId`, not `ServerInstanceId`. **Standalone/local mode does not suppress the broadcast** (only `Supervisor:EnableMdns=false` does). The HTTP 5050 listener serves the full API in Standalone, not 307-only.
+> - **Drifts (open)**: the service type is `_http._tcp`, not `_balsm._tcp`. The advertised port is 5060 (HTTP), not 5061. The short id comes from `SupervisorOptions.ServerId`, not `ServerInstanceId`. **Standalone/local mode does not suppress the broadcast** (only `Supervisor:EnableMdns=false` does). The HTTP 5060 listener serves the full API in Standalone, not 307-only.
 
 Implemented by `Balsm.Supervisor.Services.MdnsService` (already exists) using `Makaretu.Dns.Multicast 0.27.0` (pinned in `Directory.Packages.props`). This contract documents the wire-level expectations the implementation must continue to satisfy.
 
@@ -31,7 +31,7 @@ Clients MUST treat both instance prefixes as Balsm servers.
 
 ## Port
 
-The instance is advertised at the server's configured bind port — by default `5051` (HTTPS) per `ServerConfig.bind_https_port`. The TXT record carries the HTTP port for discovery only; the HTTP `:5050` listener serves ONLY `307 → HTTPS` redirects plus `/api/v1/health`. Clients MUST NOT send credentials, auth, or any `/admin` API call over plain HTTP — there is no cleartext fallback for the API surface.
+The instance is advertised at the server's configured bind port — by default `5061` (HTTPS) per `ServerConfig.bind_https_port`. The TXT record carries the HTTP port for discovery only; the HTTP `:5060` listener serves ONLY `307 → HTTPS` redirects plus `/api/v1/health`. Clients MUST NOT send credentials, auth, or any `/admin` API call over plain HTTP — there is no cleartext fallback for the API surface.
 
 ## TXT record fields
 
@@ -43,8 +43,8 @@ The instance is advertised at the server's configured bind port — by default `
 | `mode` | Yes | `mode=Network` | Operating mode — when `Standalone`, the responder MUST NOT register the service at all |
 | `ws_name` | Post-setup | `ws_name=My%20Pharmacy` | URL-encoded workspace display name |
 | `wizard` | Pre-setup | `wizard=required` | Hints client to route to first-run wizard |
-| `http_port` | Yes | `http_port=5050` | Redirect-only HTTP port (`307 → HTTPS` + `/api/v1/health`); NOT for API/credential traffic |
-| `https_port` | Yes | `https_port=5051` | HTTPS port |
+| `http_port` | Yes | `http_port=5060` | Redirect-only HTTP port (`307 → HTTPS` + `/api/v1/health`); NOT for API/credential traffic |
+| `https_port` | Yes | `https_port=5061` | HTTPS port |
 | `cert_sha256` | Yes | `cert_sha256=<base64url>` | SHA-256 fingerprint of the serving TLS cert (from `CertificateService.GetFingerprint()`). **Hint only** — mDNS is unauthenticated and spoofable, so a client MUST confirm this fingerprint out-of-band (admin panel / tray / installer output) before pinning, and MUST hard-fail on a later pin change rather than silently re-learn it (defeats a rogue `_balsm._tcp` advertiser MITM). |
 
 ## Visibility timing
