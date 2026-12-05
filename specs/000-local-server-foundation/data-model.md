@@ -190,8 +190,8 @@ Seeded defaults:
 | Key                       | Default        | Source |
 |---------------------------|----------------|--------|
 | `mode`                    | `Standalone`   | FR-013 |
-| `bind_http_port`          | `5050`         | FR-003 |
-| `bind_https_port`         | `5051`         | FR-003 |
+| `bind_http_port`          | `5060`         | FR-003 |
+| `bind_https_port`         | `5061`         | FR-003 |
 | `backup_cron`             | `0 2 * * *`    | FR-011a |
 | `backup_retention`        | `30`           | FR-011a |
 | `backup_directory`        | `<install>/backups/` | FR-011 |

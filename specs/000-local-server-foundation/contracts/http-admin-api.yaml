@@ -40,8 +40,8 @@ info:
     from the cookie check but setup/recovery are additionally throttled by
     `RateLimitMiddleware`.
 
-    Default bind: HTTP `:5050`, HTTPS `:5051` (per `Balsm.API/Program.cs`).
-    HTTP `:5050` serves ONLY `307 → https://…:5051` redirects plus
+    Default bind: HTTP `:5060`, HTTPS `:5061` (per `Balsm.API/Program.cs`).
+    HTTP `:5060` serves ONLY `307 → https://…:5061` redirects plus
     `/api/v1/health`; it MUST NOT carry the admin/auth surface or any
     credential. HTTPS responses carry an HSTS header.
 
@@ -49,7 +49,7 @@ info:
     `api.balsm.health` is reserved for future cloud SaaS.
     See `architecture/subdomain-route-mapping.md` for the full bounded-context-to-base-path mapping.
 servers:
-  - url: https://localhost:5051/api/v1
+  - url: https://localhost:5061/api/v1
     description: Standalone development binding
   - url: https://local.balsm.health/v1
     description: Network/Public mode production binding

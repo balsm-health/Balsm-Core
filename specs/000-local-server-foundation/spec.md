@@ -174,7 +174,7 @@ All API endpoints defined in this spec follow the conventions documented in [`ar
 - All responses include `X-Request-ID` for request tracing
 - Deprecation uses `Deprecation: true` + `Sunset` headers with 12-month migration window
 
-**API subdomains**: The local server corresponds to `local.balsm.health` (`https://local.balsm.health/v1/...`) for network-accessible deployments. The cloud API subdomain `api.balsm.health` is reserved for future SaaS-hosted Balsm services. All endpoint paths (`/api/v1/...`) relative to localhost (`https://localhost:5051/api/v1/...`) are the development binding; production and LAN deployments use the `local.balsm.health` subdomain. See [`architecture/api-routing-strategy.md`](../architecture/api-routing-strategy.md) and [`architecture/subdomain-route-mapping.md`](../architecture/subdomain-route-mapping.md) for the full mapping.
+**API subdomains**: The local server corresponds to `local.balsm.health` (`https://local.balsm.health/v1/...`) for network-accessible deployments. The cloud API subdomain `api.balsm.health` is reserved for future SaaS-hosted Balsm services. All endpoint paths (`/api/v1/...`) relative to localhost (`https://localhost:5061/api/v1/...`) are the development binding; production and LAN deployments use the `local.balsm.health` subdomain. See [`architecture/api-routing-strategy.md`](../architecture/api-routing-strategy.md) and [`architecture/subdomain-route-mapping.md`](../architecture/subdomain-route-mapping.md) for the full mapping.
 
 ### Functional Requirements
 
@@ -188,12 +188,15 @@ All API endpoints defined in this spec follow the conventions documented in [`ar
   user intervention.
 
 - **FR-003**: Admin panel MUST be served at a well-known local URL on a configurable port.
-  Default binding is HTTP `:5050` and HTTPS `:5051` (matching the existing
+  Default binding is HTTP `:5060` and HTTPS `:5061` (matching the existing
   `Balsm-API-DotNet` Kestrel configuration), with the admin panel exposed at
-  `https://localhost:5051/admin` using a locally-issued self-signed certificate after
+  `https://localhost:5061/admin` using a locally-issued self-signed certificate after
   installation. Server MUST NOT bind to privileged ports (<1024) by default.
+  *Changed 2026-12-06 (Balsm-API-DotNet#42): Standalone's defaults moved from 5050/5051 to
+  5060/5061 before first release, so a Cloud-mode API (5050, what the apps use in development)
+  and a Standalone one can run on the same machine.*
   *Changed 2026-10-17 (code since `19f371c`, 2026-06-06; see `Balsm-API-DotNet/src/Balsm.API/Program.cs`
-  comments): the admin SPA is served at the host root (`https://localhost:5051/`, `https://balsm.local/`),
+  comments): the admin SPA is served at the host root (`https://localhost:5061/`, `https://balsm.local/`),
   not under `/admin`, and the API is also reachable at `api.<host>` (e.g. `api.balsm.local`). Deep
   links such as `/admin/setup` still resolve through the SPA fallback. The port defaults and the
   no-privileged-port rule are unchanged.*
@@ -412,12 +415,12 @@ SC: 1 met, 6 partial or unverified, 1 not met.
 |----|--------|----------------|
 | FR-001 | Partial | Self-contained single-file publish: `scripts/publish-standalone.sh`, `scripts/publish-all.sh`. macOS `.pkg`: `packaging/macos/build-pkg.sh`. Linux `.deb`: `packaging/linux/build-deb.sh`. **No Windows `.msi`**: Windows ships PowerShell installers (`packaging/windows/install*.ps1`). SC-001 not measured. |
 | FR-002 | Done | `UseWindowsService()` + `UseSystemd()` in `src/Balsm.API/Program.cs`. Windows: `sc.exe create … start= auto`. macOS: `packaging/macos/com.balsm.api.plist` (RunAtLoad/KeepAlive). Linux: `packaging/linux/balsm-api.service` + `systemctl enable` in `debian/postinst`. |
-| FR-003 | Partial | Kestrel binds HTTP `:5050` + HTTPS `port+1` with a self-signed cert (`src/Balsm.Supervisor/Security/CertificateService.cs`); dev defaults are 5050/5051 in `src/Balsm.API/appsettings.json`. **The packaged installers write `:5000`** (HTTPS 5001) in `packaging/linux/debian/postinst`, `packaging/macos/scripts/postinstall` and `packaging/windows/install*.ps1`. The admin SPA is at the host root (see the *Changed 2026-10-17* note on FR-003). |
+| FR-003 | Partial | Kestrel binds HTTP `:5060` + HTTPS `port+1` with a self-signed cert (`src/Balsm.Supervisor/Security/CertificateService.cs`); dev defaults are 5060/5061 in `src/Balsm.API/appsettings.json`. **The packaged installers write `:5000`** (HTTPS 5001) in `packaging/linux/debian/postinst`, `packaging/macos/scripts/postinstall` and `packaging/windows/install*.ps1`. The admin SPA is at the host root (see the *Changed 2026-10-17* note on FR-003). |
 | FR-004 | Done | The SPA shows only the wizard until setup completes (`admin-ui/src/App.tsx`). `src/Balsm.Supervisor/Middleware/AdminAuthMiddleware.cs` returns 403 "Setup required" on every `/api/v1/admin/*` route until then. `/api/v1/health` and `/api/v1/server-info` bypass every gate. |
 | FR-005 | Done | `CreateWorkspaceCommandHandler` returns `Workspace.AlreadyExists` (409); the DB enforces it with the `SingletonKey` unique index in `WorkspaceConfiguration.cs`. Covered by `tests/Balsm.API.Tests/Entity/WorkspaceHandlerTests.cs`. |
 | FR-006 | Partial | Entity CRUD + deactivate/reactivate (soft-delete) live in `src/Modules/Entity/`. Entity types are a seeded table (no schema change needed to extend), but `EntityTypesController` exposes **GET only**, so there is no API to add a type. The SPA has no entity screens: they were deleted in `e9d8a7a`, and `admin-ui/src/api.ts` entity clients target non-existent `/api/v1/entities` routes. |
 | FR-007 | Done | `Branch` aggregate (name, address, city, governorate, phone; soft-delete) and `BranchesController` (DELETE returns 405). Phone format is not validated. |
-| FR-008 | Partial | `src/Balsm.Supervisor/Services/MdnsService.cs` advertises the pre-setup/post-setup instance names with the full TXT set, and re-broadcasts on IP change. **Drift**: the service type is `_http._tcp` on port 5050, not the contract's `_balsm._tcp` on HTTPS 5051. **Not suppressed in local (Standalone) mode**: only `Supervisor:EnableMdns` gates it. The 5 s visibility target was never measured. |
+| FR-008 | Partial | `src/Balsm.Supervisor/Services/MdnsService.cs` advertises the pre-setup/post-setup instance names with the full TXT set, and re-broadcasts on IP change. **Drift**: the service type is `_http._tcp` on port 5060, not the contract's `_balsm._tcp` on HTTPS 5061. **Not suppressed in local (Standalone) mode**: only `Supervisor:EnableMdns` gates it. The 5 s visibility target was never measured. |
 | FR-009 | Partial | `HealthController` returns version/uptime/ready. `ServerInfoController` returns version, workspace_name, certificate_sha256 and uptime, but `mode` comes from `DeploymentMode` (`Standalone`), not the operating mode (local/network/public). |
 | FR-010 | Done | `src/Balsm.Infrastructure/Lifecycle/MigrationRunner.cs` migrates every registered `DbContext` behind `ReadinessGate` + `MigrationGateMiddleware` (503). No `EnsureCreated` anywhere in `src/`. On a failed migration the process aborts startup instead of staying up returning 503, which still meets "refuse to serve" (behavior chosen in the `MigrationRunner` comments). |
 | FR-010a | Partial | `MigrationRecoveryService` only stamps orphaned `MigrationStateRecord` rows, and nothing writes those rows. Recovery in practice relies on EF Core's transactional migrations. |
@@ -451,7 +454,7 @@ SC: 1 met, 6 partial or unverified, 1 not met.
 ### Open security items (none waived)
 
 1. **Setup hijack**: no non-loopback `setup_token` gate on `POST /api/v1/admin/auth/setup` (T055/T055a). In Network mode, any LAN host can claim a fresh server.
-2. **Cleartext HTTP**: in Standalone the `:5050` listener serves the full admin API; no HTTPS redirect, no HSTS (T038a). The session cookie is `Secure` only on HTTPS requests (T038b).
+2. **Cleartext HTTP**: in Standalone the `:5060` listener serves the full admin API; no HTTPS redirect, no HSTS (T038a). The session cookie is `Secure` only on HTTPS requests (T038b).
 3. **No CSRF header defense** (`X-Balsm-Csrf`) in `AdminAuthMiddleware` or the SPA (T038b, T075).
 4. **Local CLI token bypass is too broad**: `src/Balsm.Supervisor/Middleware/LocalOsTrustMiddleware.cs` grants full admin access (restore and mode included) for any loopback request carrying the token. The comparison is not constant-time, there is no route allowlist, tunnel-forwarded requests are not rejected, and the token never rotates (T155/T156).
 5. **Public mode**: no client-IP handling via forwarded headers (T038c); no step-up re-auth on switching to Public (T126); `server-info` does not redact in Public mode (T036).
