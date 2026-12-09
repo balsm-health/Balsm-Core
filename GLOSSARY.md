@@ -120,6 +120,9 @@
 | PMS | Pharmacy Management System | Balsm's module for managing pharmacy operations, dispensation, and inventory |
 | RMS | Radiology Management System | Balsm's module for managing radiology workflows, imaging orders, and reports |
 | Profile QR | Patient Profile QR Token | The patient's permanent scannable identity token (`/t/{jti}`), spec emergency-token v2.0. **Formerly "Emergency QR"** — module, package, and route names (`EmergencyQr`, `emergency_card`, `/emergency-qr/*`) retain the historical name for wire and code compatibility; new writing says *profile QR* |
+| Sign-in Method | Account Sign-in Method (`UserIdentity`) | One way into a Balsm account: email (with or without a password), Google or Apple. An account has at most one of each; methods are listed and removed in Connected accounts, and the last one cannot be removed. Owned by Identity & Access (Auth module) |
+| Account Linking | Linking a Sign-in Method at Sign-in | Adding a Google or Apple sign-in method to an existing account when a first Google/Apple sign-in's email already belongs to it — automatic when Google manages the address (Gmail, own Workspace domain), otherwise after a code emailed to the account. Never merges two accounts. Distinct from **Family Link**. The held-back sign-in waiting for the choice is a **link ticket** (`social_link_ticket`, ten minutes, one use) |
+| Separate Account | Separate Account (at sign-in) | The alternative to account linking: a new, empty account for the Google/Apple sign-in, leaving the existing account untouched |
 | Family Link | Family Account Link | A caregiver connection between two patient accounts, established by scanning the other person's profile QR and approved by them in their own app. Lifecycle: `pending` → `linked` (`FamilyLinkStatus`). Owned by Identity & Access (Caregiver / Guardianship), P002 |
 
 ---
